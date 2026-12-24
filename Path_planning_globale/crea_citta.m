@@ -52,7 +52,7 @@ function [v, q_start, q_goal] = crea_citta(enable_save, enable_plot, n_collision
 
     % 5. Parametri per Start e Goal
     sg_params.margin = max(15.0, min_dim * 0.01);      
-    sg_params.min_dist = min(x_max/1.5, y_max/1.5); % Corretto typo originale 'y_min'    
+    sg_params.min_dist = min(x_max/1.5, y_max/1.5);
     sg_params.z_start = 1.0;      
     sg_params.z_goal = 1.0;
 
@@ -177,31 +177,48 @@ function [q_start, q_goal] = find_start_goal(v, map_params, sg_params)
     x_range = map_params.x_max - 2 * offset;
     y_range = map_params.y_max - 2 * offset;
 
-    % --- Trova uno START sicuro ---
-    valido_start = false;
-    while ~valido_start
-        cand_x = offset + rand() * x_range;
-        cand_y = offset + rand() * y_range;
-        cand_start = [cand_x, cand_y, sg_params.z_start];
-        
-        if ~is_colliding(cand_start, v, sg_params.margin)
-            q_start = cand_start;
-            valido_start = true;
-        end
-    end
+    ripeti_ricerca = true;
     
-    % --- Trova un GOAL sicuro e lontano ---
-    valido_goal = false;
-    while ~valido_goal
-        cand_x = offset + rand() * x_range;
-        cand_y = offset + rand() * y_range;
-        cand_goal = [cand_x, cand_y, sg_params.z_goal];
+    while ripeti_ricerca
+        % --- Trova uno START sicuro ---
+        disp('Ricerca di Start sicuro...');
+        valido_start = false;
+        while ~valido_start
+            cand_x = offset + rand() * x_range;
+            cand_y = offset + rand() * y_range;
+            cand_start = [cand_x, cand_y, sg_params.z_start];
+            
+            if ~is_colliding(cand_start, v, sg_params.margin)
+                q_start = cand_start;
+                valido_start = true;
+                disp('Start sicuro trovato');
+            end
+        end
+    
+        init_t = datetime("now");
         
-        dist_sg = dist_3d(q_start, cand_goal);
-        
-        if ~is_colliding(cand_goal, v, sg_params.margin) && dist_sg > sg_params.min_dist
-            q_goal = cand_goal;
-            valido_goal = true;
+        % --- Trova un GOAL sicuro e lontano ---
+        disp('Ricerca di Goal sicuro...');
+        valido_goal = false;
+        while ~valido_goal
+            cand_x = offset + rand() * x_range;
+            cand_y = offset + rand() * y_range;
+            cand_goal = [cand_x, cand_y, sg_params.z_goal];
+    
+            dist_sg = dist_3d(q_start, cand_goal);
+            
+            if ~is_colliding(cand_goal, v, sg_params.margin) && dist_sg > sg_params.min_dist
+                q_goal = cand_goal;
+                valido_goal = true;
+                disp('Goal sicuro trovato');
+                ripeti_ricerca = false;
+            else
+                curr_t = datetime("now");
+                if (curr_t - init_t) > seconds(5)
+                    disp('Timeout nella ricerca goal, ripetizione ricerca start...');
+                    break;
+                end
+            end
         end
     end
 end

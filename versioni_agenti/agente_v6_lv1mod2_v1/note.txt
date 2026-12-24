@@ -1,0 +1,5 @@
+saved_agent a è 2700, b è 3400
+
+addestrato su liv1mod2, sarebbe 80% percorsi verso il basso e 20%  verso l'alto, 10 edifici in più, 100 scenari training anziché 80
+2700: validation più alta, ma risultati in episodi circostanti (+-100) non consistenti
+3400: seconda validation più alta, ma più consistenza nei risultati ad episodi circostanti

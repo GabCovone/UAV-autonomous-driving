@@ -1,0 +1,2 @@
+saved agent a è agente 1600, con validation statistic più alta
+b è 1100, l'unico altro con tutti valori positivi

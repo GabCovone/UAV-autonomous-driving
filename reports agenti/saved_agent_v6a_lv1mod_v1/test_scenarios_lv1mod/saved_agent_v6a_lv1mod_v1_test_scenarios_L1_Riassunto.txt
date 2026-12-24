@@ -1,0 +1,12 @@
+
+================ REPORT FINALE ================
+Agente Valutato: saved_agent_v6a_lv1mod_v1
+Database Scenari: test_scenarios_L1.mat
+Scenari Selezionati: 20 su 20
+Successi:       14 (70.0%)
+Collisioni:     1 (5.0%)
+Schianti Terra: 2 (10.0%)
+Fuori Rotta:    0 (0.0%)
+Timeout:        3 (15.0%)
+Incompleti:     0 (0.0%)
+===============================================

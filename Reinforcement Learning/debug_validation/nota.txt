@@ -1,0 +1,1 @@
+Per poter ricevere informazioni su eventuali eccezioni che si verificano durante la funzione di evaluation è necessario per forza fare un overload delle classi di evaluation, da cui questa caratella e file.

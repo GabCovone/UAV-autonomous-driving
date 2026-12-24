@@ -18,7 +18,7 @@ scenari_config.validation = 25;
 scenari_config.test       = 25;
 
 % Per il livello 1 (più semplice), si possono usare meno scenari.
-scenari_config_L1.train      = 80;
+scenari_config_L1.train      = 100;
 scenari_config_L1.validation = 20;
 scenari_config_L1.test       = 20;
 % -------------------------------------------------------------------------
@@ -55,7 +55,7 @@ for livello = livelli
         fprintf('Generazione file %d di %d...\n', file_count, total_files);
         
         % Composizione del nome del file di output
-        nome_file = sprintf('%s_scenarios_L%d.mat', tipo_set, livello);
+        nome_file = sprintf('%s_scenarios_L%d_mod2.mat', tipo_set, livello);
         path_completo = fullfile(output_dir, nome_file);
         
         fprintf('-> Livello: %d\n', livello);
@@ -107,15 +107,19 @@ function config = get_level_config(livello)
     config.paddingDynObs = true;
     
     switch livello
-        % case 1 % Navigazione Base
-        %     config.x_max = 500; config.y_max = 500; config.z_max = 500;
-        %     config.n_collision = 0; config.num_dyn_obs = 0; config.statici = "no";
-        %     config.min_raggi = 0.0; config.max_raggi = 0.0; config.z_threshold = 4.0;
         case 1 % Un ostacolo statico e pochi edifici
             config.x_max = 800; config.y_max = 800; config.z_max = 800;
-            config.n_collision = 5; config.num_dyn_obs = 1; config.statici = "si";
+            config.n_collision = 10; config.num_dyn_obs = 1; config.statici = "si";
             config.min_raggi = 2.0; config.max_raggi = 5.0; config.z_threshold = 1.5;
-        case 2 % Evasione Ostacoli Statici
+        % case 1 % Test per terreno
+        %     config.x_max = 800; config.y_max = 800; config.z_max = 50;
+        %     config.n_collision = 5; config.num_dyn_obs = 1; config.statici = "si";
+        %     config.min_raggi = 2.0; config.max_raggi = 5.0; config.z_threshold = 1.5;
+        % case 1 % città densa
+        %     config.x_max = 1000; config.y_max = 1000; config.z_max = 800;
+        %     config.n_collision = 200; config.num_dyn_obs = 1; config.statici = "si";
+        %     config.min_raggi = 2.0; config.max_raggi = 5.0; config.z_threshold = 1.5;
+        case 2 % Solo edifici
             config.x_max = 1000; config.y_max = 1000; config.z_max = 1000;
             config.n_collision = 40; config.num_dyn_obs = 0; config.statici = "si";
             config.min_raggi = 2.0; config.max_raggi = 2.0; config.z_threshold = 1.5;

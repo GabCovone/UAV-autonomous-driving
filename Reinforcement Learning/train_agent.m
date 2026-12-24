@@ -1,12 +1,6 @@
-% plantModelFi = 1;            
-% useHeading = 1;              
-% initialGainsMultiplier = 15;
-
-%%
 
 evalin('base', 'clear eval_scenario_idx');
 
-%path = "SAC_RL_env/Inner Loop and Plant Model/High-FidelityModel/";
 path = "SAC_RL_env/";
 
 load_system("SAC_RL_env");
@@ -17,9 +11,9 @@ end
 if get_param(strcat(path, "rays_curr To File"), 'Commented') == "off"
     set_param(strcat(path, "rays_curr To File"), 'Commented', 'on');
 end
-% if get_param(strcat(path, "sim_vel_des From Workspace"), 'Commented') == "off"
-%     set_param(strcat(path, "sim_vel_des From Workspace"), 'Commented', 'on');
-% end
+if get_param(strcat(path, "sim_vel_des From Workspace"), 'Commented') == "off"
+    set_param(strcat(path, "sim_vel_des From Workspace"), 'Commented', 'on');
+end
 
 displayBlks = find_system(path,'SearchDepth',1,'IncludeCommented', 'on','BlockType','Display');
 
@@ -38,29 +32,26 @@ assignin('base', 'Ts', Ts);
 [obsInfo, actInfo, numObs, numAct, actLimit] = get_obsInfo_actInfo();
 
 resumeTraining = false;
+finetune = false;
 
 if ~resumeTraining
     agent = get_RL_agent(obsInfo, actInfo, numObs, numAct, actLimit, Ts);
 else
     agent_name = 'saved_agent'; % in genere agent, certe volte è saved_agent
     trainStats_name = "savedAgentResult"; % in genere trainStats, certe volte è savedAgentResult
-    agent_path = 'agenti_salvati_v2_lv2_v1/Agent200.mat'; 
+    agent_path = 'saved_agent_v5_lv1mod_v1.mat'; 
     agent = load(agent_path, agent_name);
     agent = getfield(agent,agent_name);
-    %agent = getfield(trainStats,agent_name);
     trainStats = load(agent_path, trainStats_name);
     trainStats = getfield(trainStats,trainStats_name);
 end
 %%
-% 
-% agent.AgentOptions.ActorOptimizerOptions.LearnRate = 5e-5;
-% [agent.AgentOptions.CriticOptimizerOptions.LearnRate] = deal(1e-4);
 
 num_workers = 8;
 
-env = get_RL_env(obsInfo, actInfo, actLimit, 'train_scenarios_L1.mat', "validation_scenarios_L1.mat", true, fullfile(pwd, 'registro_morti.txt'));
+env = get_RL_env(obsInfo, actInfo, actLimit, 'train_scenarios_L1_mod2.mat', "validation_scenarios_L1_mod2.mat", true, fullfile(pwd, 'registro_morti.txt'));
 
-useParallel = true;
+useParallel = false;
 
 if useParallel
     delete(gcp('nocreate'))
@@ -76,7 +67,7 @@ saveAgentFrequency = 100;
 trainOpts = rlTrainingOptions(...
     'MaxEpisodes', 5000, ...
     'MaxStepsPerEpisode', 3000, ... % ori era 1000
-    'ScoreAveragingWindowLength', 50, ...
+    'ScoreAveragingWindowLength', 50, ... 
     'StopTrainingCriteria', 'AverageReward', ...
     'StopTrainingValue', 10000, ... % Determine this based on your reward scaling
     'SimulationStorageType', "none", ...
@@ -125,14 +116,32 @@ else
     error('Impossibile creare il file di validation log. Controlla i permessi della cartella.');
 end
 
-%env.UseFastRestart = 'on';
-
-%load('deen_network.mat', 'deen_net');
-
 if ~resumeTraining
     trainStats = train(agent, env, trainOpts, "Evaluator", evalOpts);
 else
-    trainStats = train(agent, env, trainStats);
+    if finetune
+        % 1. Svuota il replay buffer dalle vecchie transizioni con la vecchia reward
+        agent.AgentOptions.ResetExperienceBufferBeforeTraining = true;
+        
+        % 2. Raccogli transizioni fresche prima di iniziare gli aggiornamenti
+        agent.AgentOptions.NumWarmStartSteps = 10000;
+
+        agent.AgentOptions.PolicyUpdateFrequency = 4;
+        
+        % 3. Riduci il learning rate per non sovrascrivere la capacità di evitare le sfere
+        agent.AgentOptions.ActorOptimizerOptions.LearnRate = 5e-5;
+        for k = 1:numel(agent.AgentOptions.CriticOptimizerOptions)
+            agent.AgentOptions.CriticOptimizerOptions(k).LearnRate = 2e-4;
+        end
+    
+        % 4. Riattiva leggermente l'esplorazione per fargli scoprire la discesa sotto i 20 m
+        agent.AgentOptions.EntropyWeightOptions.EntropyWeight = 0.05;
+        
+        % Avvia il fine-tuning
+        trainingStats = train(agent, env, trainOpts, "Evaluator", evalOpts);
+    else
+        trainStats = train(agent, env, trainStats);
+    end
 end
 
 %% Salva agente

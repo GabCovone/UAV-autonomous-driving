@@ -23,25 +23,18 @@ function env = get_RL_env(obsInfo, actInfo, actLimit, path_DB_scenari, path_DB_s
     assignin('base', 'logPathValid_num', int8(logPathValid_padded))
 
     mdl = 'SAC_RL_env';
-    %agentBlk = [mdl, '/Inner Loop and Plant Model/High-FidelityModel/RL
-    %Agent']; % modello vecchio
     agentBlk = [mdl, '/RL Agent'];
 
-    % Assegnazione nel workspace dei limiti per la normalizzazione
+    % Assegnazione nel workspace dei limiti per la normalizzazione azioni
     assignin('base', 'max_delta', actLimit);
 
     max_deviazione_pos = 100; % Deviazione massima in metri consentita per l'agente
     assignin('base', 'max_deviazione_pos', max_deviazione_pos);
-    
-    max_deviazione_vel = 20; % Deviazione massima in m/s per la velocità
-    assignin('base', 'max_deviazione_vel', max_deviazione_vel);
 
     max_vel = 30; % Massima velocità lineare
-    max_angular_vel = 5; %double(pi); % Massima velocità angolare
     assignin('base', 'max_vel', max_vel);
-    assignin('base', 'max_angular_vel', max_angular_vel);
     
-    tolleranza_goal = 2; % di base 2
+    tolleranza_goal = 2;
     assignin('base', 'tolleranza_goal', tolleranza_goal);
     
     % Creazione dell'ambiente Simulink

@@ -1,6 +1,6 @@
 %% Script di Test Batch Ottimizzato per Agente SAC (test_agent.m)
 
-lista_nomi = ["saved_agent_v3_lv1mod_v1"]; %trained_agent_v29_no_deen
+lista_nomi = ["saved_agent_v6a_lv1mod2_v1"]; %trained_agent_v29_no_deen
 
 for i=1:length(lista_nomi)
     report_agent_fun(lista_nomi{i});
@@ -14,14 +14,6 @@ function report_agent_fun(nome_agente_file)
     path_simulink = "SAC_RL_env/"; %Inner Loop and Plant Model/High-FidelityModel/";
     load_system("SAC_RL_env");
 
-    % plantModelFi = 1;            
-    % useHeading = 1;              
-    % initialGainsMultiplier = 15;
-
-    % assignin('base', 'plantModelFi', plantModelFi);
-    % assignin('base', 'useHeading', useHeading);
-    % assignin('base', 'initialGainsMultiplier', initialGainsMultiplier);
-
     
     % Abilita il salvataggio su file della posizione
     block_path = strcat(path_simulink, "pos_agente To File");
@@ -33,7 +25,7 @@ function report_agent_fun(nome_agente_file)
     Ts = 0.1;
     assignin('base', 'Ts', Ts);
     
-    path_DB_scenari = 'test_scenarios_L1.mat';
+    path_DB_scenari = 'test_scenarios_L4.mat';
     file_registro = fullfile(pwd, 'registro_morti.txt'); 
     
     % --- Parametrizzazione Nomi e Directory ---
@@ -69,7 +61,7 @@ function report_agent_fun(nome_agente_file)
     env = get_RL_env(obsInfo, actInfo, actLimit, path_DB_scenari, "validation_scenarios.mat", true, file_registro);
     
     % --- CARICAMENTO OTTIMIZZATO AGENTE ---
-    agent_name = 'saved_agent'; 
+    agent_name = "saved_agent"; 
     dati_salvati = load(strcat(nome_agente_file, ".mat"), agent_name);
     agente_valutazione = dati_salvati.(agent_name); 
     
@@ -149,7 +141,8 @@ function report_agent_fun(nome_agente_file)
         num_collisioni = count(testo_registro, "Collisione ostacolo");
         num_schianti   = count(testo_registro, "Schianto a terra");
         num_deviazioni = count(testo_registro, "Deviazione eccessiva");
-        num_timeout    = num_scenari_selezionati - (num_successi + num_collisioni + num_schianti + num_deviazioni);
+        num_timeout    = count(testo_registro, "Timeout");
+        num_incompleti = num_scenari_selezionati - (num_successi + num_collisioni + num_schianti + num_deviazioni + num_timeout);
         
         % --- Costruzione Nomi File Complessivi ---
         nome_file_base = sprintf('%s_%s', nome_agente_file, nome_scenari_file);
@@ -166,6 +159,7 @@ function report_agent_fun(nome_agente_file)
         testo_report = [testo_report, sprintf('Schianti Terra: %d (%.1f%%)\n', num_schianti, (num_schianti/num_scenari_selezionati)*100)];
         testo_report = [testo_report, sprintf('Fuori Rotta:    %d (%.1f%%)\n', num_deviazioni, (num_deviazioni/num_scenari_selezionati)*100)];
         testo_report = [testo_report, sprintf('Timeout:        %d (%.1f%%)\n', num_timeout, (num_timeout/num_scenari_selezionati)*100)];
+        testo_report = [testo_report, sprintf('Incompleti:     %d (%.1f%%)\n', num_incompleti, (num_incompleti/num_scenari_selezionati)*100)];
         testo_report = [testo_report, sprintf('===============================================\n')];
          
         fprintf('%s', testo_report);
@@ -179,7 +173,7 @@ function report_agent_fun(nome_agente_file)
         
         % --- Generazione Grafico a Torta ---
         dati_torta = [num_successi, num_collisioni, num_schianti, num_deviazioni, num_timeout];
-        etichette = {'Successo', 'Collisione', 'Schianto a Terra', 'Fuori Rotta', 'Timeout'};
+        etichette = {'Successo', 'Collisione', 'Schianto a Terra', 'Fuori Rotta', 'Timeout', 'Incompleti'};
         idx_validi = dati_torta > 0; 
         
         if any(idx_validi)
@@ -189,7 +183,7 @@ function report_agent_fun(nome_agente_file)
             titolo_grafico = sprintf('Risultati: %s\nsu %d Scenari Selezionati', nome_agente_file, num_scenari_selezionati);
             title(titolo_grafico, 'Interpreter', 'none');
             
-            colormap(gca, [0.4660 0.6740 0.1880; 0.8500 0.3250 0.0980; 0.6350 0.0780 0.1840; 0.9290 0.6940 0.1250; 0.5 0.5 0.5]);
+            colormap(gca, [0.4660 0.6740 0.1880; 0.8500 0.3250 0.0980; 0.6350 0.0780 0.1840; 0.9290 0.6940 0.1250; 0.5 0.6 0.4; 0.2 0.2 0.2]);
             
             exportgraphics(fig_torta, percorso_file_png, 'Resolution', 300);
             fprintf('✅ Grafico a torta esportato in:\n   -> %s\n', percorso_file_png);
