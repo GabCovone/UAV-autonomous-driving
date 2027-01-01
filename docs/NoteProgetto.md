@@ -1,10 +1,12 @@
 # Progetto AISE
 
-L'architettura distingue il drone, con un sistema di controllo PID e sensoristica, e un sistema di path planning.
+Il problema che è stato affrontato è il path planning di un quadricottero da un punto di partenza ad uno di destinazione in un ambiente urbano con ostacoli dinamici non previsti.
 
-A livello globale si utilizza una combinazione di due algoritmi di path planning, RRT modificato e APF, per ottenere un percorso ottimo che il drone deve seguire da un punto iniziale A ad un punto finale B, evitando ostacoli statici prefissati. Il calcolo avviene all'inizio della missione.
+Come soluzione al problema si è elaborato un quadricottero che segue, tramite il sistema di controllo PID, una **traiettoria pre-calcolata** per evitare gli edifici, e che tramite un addestramento con reinforcement learning risulta in grado di evitare ostacoli non previsti lungo il percorso effettuando **deviazioni locali** dalla traiettoria desiderata.
 
-Nell'ambiente sono presenti anche ostacoli non previsti, statici o dinamici, che il drone deve evitare deviando localmente dal percorso. Tramite reinforcement learning, il drone è addestrato per massimizzare il reward fornito da una funzione di reward che penalizza la vicinanza con ostacoli ed azioni superflue e incentiva l'avvicinarsi al goal.
+Il problema è stato suddiviso in due parti:
+- Si utilizzano due algoritmi di path planning - una versione modificata di RRT e APF, con ottimizzazione minimum snap  - per ottenere a priori la traiettoria desiderata del drone dalla posizione di partenza a quella destinazione, considerando unicamente gli **ostacoli prestabiliti** nell'ambiente, ossia edifici **statici** rappresentati da parallelepipedi. Corrisponde al **path planning globale**.
+- Si utilizza un agente addestrato con reinforcement learning a fornire come **azioni** in ogni istante di simulazione le deviazioni di posizione $\Delta \vec{p}$ da aggiungere alla posizione desiderata in modo che il drone eviti gli **ostacoli non previsti**, **statici** o **dinamici**, rappresentati da sfere di raggio variabile che si muovono con velocità e orientamento costanti da posizioni iniziali, con parametri scelti per collidere con il percorso desiderato. Corrisponde al **path planning locale**.
 
 #### Requisiti
 
@@ -87,7 +89,8 @@ Questo problema si può ridurre ri-campionando il punto verso cui direzionare l'
 
 ### APF
 
-Un metodo APF individua le regioni intorno ad ostacoli come ad alto potenziale di campo, repulsive, e regioni senza ostacoli o vicine al target come a basso potenziale di campo, attrattive. Per determinare un nuovo nodo non si considera solamente il vettore di direzione quella dal nodo più vicino al nodo campionato, al nodo campionato, $\overrightarrow{X_{NN}X_{rand}}$ (e di modulo $\Delta q$) ma anche i vettori di potenziale, in modo che la direzione di espansione si allontani dagli ostacoli, si avvicini ad una zona senza ostacoli, e si avvicini al punto target.
+Un metodo APF individua le regioni intorno ad ostacoli come ad alto potenziale di campo, repulsive, e regioni senza ostacoli o vicine al target come a basso potenziale di campo, attrattive.
+Per determinare un nuovo nodo non si considera solamente il vettore di direzione quella dal nodo più vicino al nodo campionato, al nodo campionato, $\overrightarrow{X_{NN}X_{rand}}$ (e di modulo $\Delta q$) ma anche i vettori di potenziale, in modo che la direzione di espansione si allontani dagli ostacoli, si avvicini ad una zona senza ostacoli, e si avvicini al punto target.
 
 Questo si implementa valutando la direzione risultante come somma delle direzioni verso l'attrazione delle zone senza ostacoli, $r_{blank}$, verso la repulsione degli ostacoli, $r_{goal}$, verso il target (considerata solo se si è abbastanza vicini secondo una soglia $s$), e verso il punto campionato, pesate per i rispettivi coefficienti di correlazione tra il punto di espansione e i vari aspetti.
 
@@ -154,24 +157,65 @@ Rispetto a questo schema di base, SAC apporta varie modifiche:
 
 ![alt text](imgs/sac_pseudocode.png)
 
-# Pipeline
+# Risoluzione
 
-TBD: rimuovere menzioni a DEEN e cambiare pipeline se si conferma un cambio dello spazio di azioni (tipo si forniscono solo deviazioni di posizione, come è adesso), e rimozione di blocchi di memoria che servivano per il DEEN.
+Come detto, il problema è stato diviso in un path planning globale, dove sono stati applicati algoritmi appositi per ottenere traiettorie desiderate, ed uno locale, dove è applicato il reinforcement learning.
 
-Il problema da risolvere è di path planning di un quadricottero da un punto di partenza ad uno di destinazione in un ambiente urbano con ostacoli dinamici. Il problema è stato diviso in due parti:
-- Si utilizza una versione modificata di RRT con APF e ottimizzazione minimum snap per ottenere a priori la traiettoria desiderata del drone da partenza a destinazione, considerando unicamente gli **ostacoli prestabiliti** nell'ambiente, ossia edifici **statici** rappresentati da parallelepipedi. Corrisponde al **path planning globale**.
-- Si utilizza un agente addestrato con reinforcement learning a fornire come **azioni** in ogni istante di simulazione le deviazioni di posizione $\Delta \vec{p}$ da aggiungere alla posizione desiderata in modo che il drone eviti gli **ostacoli non previsti**, **statici** o **dinamici**, rappresentati da sfere di raggio variabile che si muovono con velocità e orientamento costanti da posizioni iniziali, con parametri scelti per collidere con il percorso desiderato. Corrisponde al **path planning locale**.
+## Path planning globale
 
-La traiettoria desiderata è l'insieme dei valori di posizione, di velocità e di yaw, ossia orientamento sull'asse Z, nel tempo, che sono rappresentate da tre rispettive serie temporali, `sim_pos_des`, `sim_vel_des` e `sim_yaw_des`, ricavate dal path ottenuto dopo il minimum snap.
-La velocità è stata utilizzata unicamente per il tuning del modello UAV e per riferimento nell'evaluation, quindi non è un input né per l'agente né per l'ambiente.
+Il path planning globale è applicato nella creazione di un qualsiasi **scenario**, ossia un oggetto composto dall'insieme di:
+- Una mappa urbana, ovvero uno struct composto dalle coordinate dei vertici di ciascun edificio, `v`, dal numero di edifici della mappa, `n_collision`, dai limiti massimi sulle coordinate della mappa, `x_max`, `y_max`, e `z_max`, e da punto di inizio `q_start` e punto di destinazione `q_goal`. 
+- Una traiettoria desiderata, ossia serie temporali di posizione, velocità, e yaw, rispettivamente `sim_pos_des`, `sim_vel_des`, `sim_yaw_des`. Si evidenzia che la velocità è stata utilizzata unicamente per il tuning del modello UAV e per riferimento nell'evaluation, quindi non è un input né per l'agente né per l'ambiente nel RL.
+- Ostacoli sferici, descritti in termini di velocità, posizione iniziale, e raggio. Con velocità nulla si ottiene un ostacolo sferico statico posto lungo la traiettoria.
+
+Uno scenario è costruito generando prima la mappa urbana, dopodiché applicando gli algoritmi di path planning globale su di essa si ottiene una prima traiettoria che è ottimizzata con minimum snap per ottenere la traiettoria desiderata.
+
+Il procedimento è mostrato in figura con una mappa di 1km cubo e 40 edifici:
+
+![[plots_example_scenario.jpg]]
+
+Assieme alla mappa urbana e traiettoria sono aggiunte le informazioni sugli ostacoli sferici, calcolate dalla traiettoria e dal tipo di ostacoli scelti in modo che sia garantita collisione con la traiettoria stessa.
+
+Di seguito si descrive il procedimento di creazione di uno scenario con una funzione semplificata. L'effettiva funzione usata, `crea_scenari_grezzi`, crea invece assieme tutti gli scenari di un dataset in un ciclo, da una stessa configurazione, ed effettua anche più tentativi se non c'é successo nel path planning ed il filtraggio di traiettorie con pendenza troppo bassa.
+```Matlab
+def crea_scenario(n_collision, x_max, y_max, z_max, num_dyn_obs, statici, raggi)
+	[v, q_start, q_goal] = crea_citta(n_collision, x_max, y_max, z_max);
+	map = pack_struct(v, n_collision, x_max, y_max, z_max, q_start, q_goal);
+	[waypoints_raw, waypoints_pruned, traguardo_raggiunto] = run_path_planning(map);
+	if traguardo_raggiunto
+		[ground_truth_trajectory] = MinimumSnapCorridors_3D(waypoints_pruned, map);
+		[sim_pos_des, sim_vel_des, sim_yaw_des] = estrai_timeseries(ground_truth_trajectory);
+		dynamic_obstacles = genera_ostacoli_dinamici(sim_pos_des, num_dyn_obs, raggi, statici);
+	end
+end
+```
+
+Ogni città è generata in maniera procedurale.
+
+La funzione di path planning applica con `run_apf_rrt_star()` il procedimento precedentemente descritto di RRT modificato e APF:
+1. RRT: Cerca il nodo `q_near` più vicino ad uno casuale `q_rand`
+2. RRT modificato: Cerca un nodo in direzione da `q_near` a `q_rand` con passo `phi`, ma con un certo fattore di attrazione `k_attr` verso `q_goal`.
+	`qnew = q_near + phi * (dir_rand + k_att * dir_goal);`
+3. APF: Se ci sono edifici vicini a `qnew`, aggiunge un vettore a `qnew` formato dalla somma di ogni forza di repulsione dai centri degli edifici, proporzionale alla distanza e al fattore di repulsione `k_rep`.
+Dopodiché è estratto il percorso effettivo dall'albero prodotto, ed è effettuato pruning di ogni waypoint la cui linea d'aria con il precedente non collide con un edificio.
+
+Infine è effettuato il procedimento di minimum snap, già descritto.
+
+## Path planning locale
 
 Nel reinforcement learning si distingue un agente ed un ambiente. L'agente fornisce all'ambiente delle azioni, ricevendo in input dall'ambiente un **vettore di osservazioni**, un **reward** come scalare, e un **segnale binario di terminazione** che indica se un episodio è terminato o meno, e l'ambiente riceve in input le azioni dell'agente e fornisce in output osservazioni, reward, e segnale di terminazione.
 
 Architettura complessiva:
 
+...
+
 L'architettura ha subito modifiche nel corso di varie iterazioni (versioni) di training di nuovi agenti, per validare i valori dei pesi nella funzione di reward, le osservazioni utili e non, e i parametri del SAC. 
 
-## Ambiente
+### Ambiente
+
+L'ambiente è l'insieme del sottosistema con il modello UAV utilizzato per la simulazione, e vari blocchi che si occupano di elaborare e valutare le osservazioni necessarie all'agente a partire dall'output del modello UAV, di valutare le condizioni di terminazione, così come il reward da fornire all'agente.
+
+#### Modello UAV
 
 Il modello UAV di cui si fa uso è formato da vari sotto-blocchi, di cui due principali:
 - Un **sistema di controllo**, che prende in ingresso sia posizione e yaw desiderati, sia lo stato dell'UAV nello step di simulazione precedente, fornito in **retroazione** da una blocco di memoria esterno, e fornisce in output i valori di propulsione e orientamento (roll, pitch, e yaw).
@@ -185,12 +229,7 @@ Le azioni sono fornite in **body frame**, ossia nel sistema di riferimento con a
 
 Ogni **episodio** di training inizia in uno scenario urbano differente, con il drone posto al primo punto della posizione desiderata, e termina con successo solo se il drone raggiunge il target entro 2 metri di distanza. Dataset di training, validation e testing sono ciascuno un insieme di scenari.
 
-Ogni **scenario** è composto da:
-- La mappa urbana, uno struct composto dalle coordinate dei vertici di ciascun edificio, `v`, dal numero di edifici della mappa, `n_collision`, dai limiti massimi sulle coordinate della mappa, `x_max`, `y_max`, e `z_max`, e da punto di inizio `q_start` e punto di destinazione `q_goal`. 
-- Traiettoria desiderata, ossia serie temporali di posizione, velocità, e yaw, rispettivamente `sim_pos_des`, `sim_vel_des`, `sim_yaw_des`.
-- Ostacoli sferici, descritti in termini di velocità, posizione iniziale, e raggio. Con velocità nulla si ottiene un ostacolo sferico statico posto lungo la traiettoria.
-
-## Osservazioni
+#### Osservazioni
 
 Gli ostacoli, sia statici che dinamici, sono rilevati tramite **ray tracing** con 256 raggi di massimo 50 metri con origine il drone e uniformemente distribuiti in una sfera nel suo intorno, simulando in maniera grossolana la rilevazione che si otterrebbe elaborando la point cloud di un LiDAR. Il risultato della rilevazione è un insieme di 256 valori tra 0 e 20 che sono normalizzati tra 0 e 1, dove uno zero indica una collisione, un 1 indica l'assenza di ostacoli nei 20 metri del raggio, e un valore intermedio indica la presenza di un ostacolo entro il limite di rilevazione. L'intersezione è valutata con i palazzi, con gli ostacoli statici e dinamici, e con il terreno.
 
@@ -210,21 +249,11 @@ Assieme al vettore dei raggi (di 256 componenti), si ottiene il vettore di osser
 
 Ogni osservazione è stata scelta perché legata ad aspetti della funzione di reward: i raggi sono utilizzati per la penalità con ostacoli o terreno, il raggio a distanza minima è usato nella penalità per ostacoli, l'altitudine è usata nella penalità con il terreno, l'errore di posizione è fornito perché correlato con le azioni dell'agente, che sono usate nella penalità per le azioni, e fornisce quindi un feedback analogo, e infine velocità e vettore verso il goal forniscono un feedback simile al reward di progresso verso il goal.
 
-## Architettura reti critics e actor
-
-Il SAC richiede due reti critics, oltre ad una rete actor. Le reti sono le seguenti:
-
-...
-
-Si evidenzia che i bias della rete actor sono inizializzati a zero, mentre i pesi sono piccoli valori casuali. ... (da completare, ci sono varie piccole modifiche per maggiore stabilità)
-
-L'architettura degli actor e critic è rimasta pressoché invariata, essendo reti MLP, quindi relativamente semplici da elaborare e addestrare, e nonostante la loro semplicità si è ugualmente riuscito ad ottenere risultati soddisfacenti.
-
-## Terminazione
+#### Terminazione
 
 Un episodio termina con un fallimento se si verifica uno schianto a terra, una collisione, una deviazione eccessiva dalla traiettoria desiderata, o se il drone si ferma in prossimità del goal per troppo tempo (evento che si può verificare se il terreno è visto come un ostacolo). Viceversa, un episodio termina con successo se il drone raggiunge la destinazione in un intorno di 2 metri. La terminazione si valuta con un sotto-blocco apposito che prende in ingresso tempo corrente, posizione corrente, desiderata, e vettore di raggi corrente.
 
-## Funzione di reward
+#### Funzione di reward
 
 La funzione di reward distingue reward che sono applicati ad ogni step, e reward che sono valutati a fine episodio. I reward di fine episodio sono due, uno negativo nel caso di fallimento, ed uno positivo nel caso di successo. I reward ad ogni step sono:
 - Penalità quadratica per **azioni** troppo elevate, che incentiva l'agente ad applicare azioni solo quando strettamente necessario.
@@ -237,13 +266,23 @@ La funzione di reward distingue reward che sono applicati ad ogni step, e reward
 La funzione di reward è la seguente:
 ...
 
-## Training e testing
+### Architettura reti critics e actor
+
+Il SAC richiede due reti critics, oltre ad una rete actor. Le reti sono le seguenti:
+
+...
+
+Si evidenzia che i bias della rete actor sono inizializzati a zero, mentre i pesi sono piccoli valori casuali. ... (da completare, ci sono varie piccole modifiche per maggiore stabilità)
+
+L'architettura degli actor e critic è rimasta pressoché invariata, essendo reti MLP, quindi relativamente semplici da elaborare e addestrare, e nonostante la loro semplicità si è ugualmente riuscito ad ottenere risultati soddisfacenti.
+
+### Training e testing
 
 Il training è effettuato per un numero di episodi variabile, ed è fermato manualmente una volta che le performance di evaluation appaiono stabili o iniziano a decrescere (overfitting). L'evaluation è stata effettuata ogni 100 episodi su 8 scenari fissi. Ad ogni evaluation è salvato l'agente risultante (`saved_agent`), così come è salvato l'agente quando il training viene terminato (`trained_agent`).
 
 Tra gli agenti salvati, si sono considerati per il testing gli agenti con validation più alta e non discorde con i valori di training, uno o due a seconda della versione.
 
-### Scenari
+#### Scenari
 
 È stato fatto uso di varie tipologie di scenari:
 - **L1**: Scenari semplici, cubici con 800 metri di lato, inizialmente con 5 edifici ma aumentati a 10 (L1_mod2) per un agente successivo, con traiettorie perlopiù lineari verso l'alto o il basso, e con una sola sfera statica lungo il percorso di raggio variabile tra 2 e 5 metri.
@@ -256,7 +295,7 @@ Sono stati usati solamente gli scenari L1 in fase di training perché, nonostant
 
 Per la presenza di più edifici questo si può spiegare considerando che il grosso del lavoro nella navigazione degli edifici è effettuato dal path planning globale, mentre è con la presenza di ostacoli dinamici che si è potuto constatare che l'approccio appreso con soli ostacoli statici singoli è in grado di generalizzare anche ad ostacoli dinamici in gruppi arbitrari.
 
-### Problematiche e modifiche apportate
+#### Problematiche e modifiche apportate
 
 Per fare in modo che l'agente sia fisicamente in grado di schivare in tempo gli ostacoli, è stato necessario innanzitutto scegliere correttamente una distanza massima di rilevazione degli ostacoli e i limiti superiori alle azioni:
 - La distanza di rilevazione è stata scelta di 50 metri perché le traiettorie desiderate possono raggiungere velocità di 20 m/s, dunque in questo modo si ha un tempo di reazione massimo di $50\ m\div20\ m/s = 2.5 s$.

@@ -95,7 +95,7 @@ function [ground_truth_trajectory] = MinimumSnapCorridors_3D(enable_save, enable
     
     if enable_plot
         figure(); hold on;
-        title('Traiettoria Minimum Snap Definitiva + Ambiente Urbano');
+        title('Traiettoria Minimum Snap in Mappa Urbana 3D');
         xlabel('X'); ylabel('Y'); zlabel('Z');
         
         disp('Rendering della città 3D in corso...');

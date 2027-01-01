@@ -22,7 +22,7 @@ function [waypoints_raw, waypoints_pruned, traguardo_raggiunto] = run_path_plann
     % Parametri APF-RRT*
     params.numNodes = 30000;
     params.r_create = 800;
-    params.pho = 50;           % Lunghezza del passo
+    params.phi = 50;           % Lunghezza del passo
     params.k_att = 1.5;        % Attrazione
     params.k_rep = 1.5;        % Repulsione
     params.r_rewire = 150;     % Raggio di rewiring RRT*

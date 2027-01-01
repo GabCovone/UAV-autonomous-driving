@@ -15,7 +15,7 @@ function [nodes, node_count, success] = run_apf_rrt_star(q_start, q_goal, v, n_c
         q_near = nodes(idx);
         
         % APF (Attrazione verso il goal + Repulsione dagli ostacoli)
-        q_new_coord = steer3d(q_rand, q_near.coord, q_goal.coord, params.pho, params.k_att, frame_range, params.k_rep, v_center, v_r, n_collision);
+        q_new_coord = steer3d(q_rand, q_near.coord, q_goal.coord, params.phi, params.k_att, frame_range, params.k_rep, v_center, v_r, n_collision);
         
         % Controllo Collisioni
         if collisionChecking(q_new_coord, q_near.coord, v, n_collision, params.margin, params.step_size)
@@ -57,18 +57,18 @@ end
 function q_rand = creatPoint(frame_range, last_q, r, v, n, goal_coord, margin)
     r_rand = rand() * r;
     theta = rand() * pi;
-    pho = rand() * 2 * pi;
-    q_rand = last_q.coord + r_rand * [sin(theta)*cos(pho), sin(theta)*sin(pho), cos(theta)];
+    phi = rand() * 2 * pi;
+    q_rand = last_q.coord + r_rand * [sin(theta)*cos(phi), sin(theta)*sin(phi), cos(theta)];
     
     if is_colliding(q_rand, v, margin) || ~InFrame(frame_range, q_rand)
         q_rand = goal_coord; 
     end
 end
 
-function qnew = steer3d(q_rand, q_near, q_goal, pho, k_att, frame_range, k_rep, v_center, v_r, n_collision)
+function qnew = steer3d(q_rand, q_near, q_goal, phi, k_att, frame_range, k_rep, v_center, v_r, n_collision)
    dir_rand = (q_rand - q_near) / (dist_3d(q_rand, q_near) + 1e-6);
    dir_goal = (q_goal - q_near) / (dist_3d(q_goal, q_near) + 1e-6);
-   qnew = q_near + pho * (dir_rand + k_att * dir_goal);
+   qnew = q_near + phi * (dir_rand + k_att * dir_goal);
    
    qnew = Repulsion(qnew, k_rep, v_center, v_r, n_collision);
    if ~InFrame(frame_range, qnew)

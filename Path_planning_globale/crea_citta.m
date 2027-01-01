@@ -224,8 +224,8 @@ function [q_start, q_goal] = find_start_goal(v, map_params, sg_params)
 end
 
 function plot_generated_city(v, n_collision, q_start, q_goal)
-    figure(1); hold on;
-    title('Mappa Urbana 3D Randomica');
+    figure(); hold on;
+    title('Mappa Urbana 3D Casuale');
     xlabel('X (m)'); ylabel('Y (m)'); zlabel('Z (m)');
     disp('Rendering 3D in corso...');
     

@@ -1,7 +1,6 @@
 %% Script per la Generazione Automatica di tutti i Dataset per il Curriculum Learning
 % Questo script automatizza la creazione dei set di training, validazione e
 % test per tutti e 4 i livelli di difficoltà definiti.
-% Versione ottimizzata e refattorizzata.
 clear; clc; close all;
 
 disp('--- AVVIO GENERAZIONE COMPLETA DEI DATASET ---');
