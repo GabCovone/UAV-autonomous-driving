@@ -1,25 +1,20 @@
 # Progetto AISE
-L'architettura distingue il drone, con un sistema di controllo PID e sensoristica, un sistema di path planning, e un modello di reward.
 
-Si utilizza una combinazione di due algoritmi di path planning, RRT modificato e APF, per ottenere un percorso ottimo che il drone deve seguire da un punto iniziale A ad un punto finale B, evitando ostacoli statici prefissati. Il calcolo avviene all'inizio della missione.
+L'architettura distingue il drone, con un sistema di controllo PID e sensoristica, e un sistema di path planning.
 
-Nell'ambiente sono presenti anche ostacoli dinamici, che il drone deve evitare deviando localmente dal percorso. Tramite reinforcement learning, il drone è addestrato per massimizzare il reward fornito da un modello di reward che penalizza possibili collisioni future e fornisce per ogni stato presente e futuro l'azione ottima per evitare ostacoli intermedi.
+A livello globale si utilizza una combinazione di due algoritmi di path planning, RRT modificato e APF, per ottenere un percorso ottimo che il drone deve seguire da un punto iniziale A ad un punto finale B, evitando ostacoli statici prefissati. Il calcolo avviene all'inizio della missione.
+
+Nell'ambiente sono presenti anche ostacoli non previsti, statici o dinamici, che il drone deve evitare deviando localmente dal percorso. Tramite reinforcement learning, il drone è addestrato per massimizzare il reward fornito da una funzione di reward che penalizza la vicinanza con ostacoli ed azioni superflue e incentiva l'avvicinarsi al goal.
 
 #### Requisiti
 
 MATLAB:
 - Simulink control design
 - Aerospace blockset
-- Deep Learning Toolbox
-- Deep Learning Toolbox Converter for ONNX Model Format
 - RL toolbox
 - UAV toolbox
 - Optimization toolbox.
 - Parallel Computing Toolbox
-
-Python:
-- onnx
-- onnxruntime
 
 # Teoria
 ## Path planning
