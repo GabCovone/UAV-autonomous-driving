@@ -1,0 +1,3 @@
+Step: 144 | Rwd: -344.05 | Distanza goal: 651.82 | Motivo: Deviazione eccessiva
+azioni: -26.327578 | ostacoli: -61.550318 | progresso: 43.828407
+

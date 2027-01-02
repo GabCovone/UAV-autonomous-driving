@@ -1,0 +1,169 @@
+\chapter{Benchmarking secondo lo Stato dell'Arte, Discussione e Conclusioni}
+\label{chap:benchmark}
+
+\section{Protocollo di Benchmarking e Allineamento alla Letteratura}
+L'analisi dei dataset di sviluppo L1--L4 ha evidenziato tre scostamenti rispetto ai parametri tipici dei benchmark moderni per UAV~\cite{yu2025flightbench,lei2025drl,meng2025advances}: (i) copertura areale urbana bassa in L2/L4 ($\sim 3\text{--}5\%$); (ii) quote massime elevate ($z_{\max} = \SIrange{800}{1000}{\meter}$), lontane dal tetto regolamentare urbano civile di \SI{120}{\meter} (EASA/FAA); (iii) velocità effettive degli ostacoli dinamici ridotte ($\sim 0.3\text{--}2.0\,\si{\meter\per\second}$), dovute alla distanza di partenza fissa di \SI{30}{\meter} divisa per tempi di impatto fino a \SI{100}{\second}.
+
+Per condurre una valutazione rigorosa, riproducibile e a basso costo computazionale senza ricorrere a simulatori esterni pesanti, è stato sviluppato un generatore di benchmark dedicato (\texttt{genera\_benchmark\_letteratura.m}) con seed fissi, quota urbana realistica $z_{\max} = \SI{120}{\meter}$, densità urbana realistica ($\sim 20\text{--}25\%$) e velocità degli ostacoli dinamici campionata esplicitamente ($p_0 = p_{\text{impatto}} - \vec{v}\,t_{\text{impatto}}$). La suite comprende 4 categorie da 30 scenari ciascuna (Tabella~\ref{tab:bench_suite}), ispirate agli scenari confinati e densi di \emph{FlightBench}~\cite{yu2025flightbench} (\emph{Maze} e \emph{Forest}) e agli scenari dinamici discussi in~\cite{meng2025advances} e indicati come estensione futura in~\cite{jin2025hybrid}.
+
+\begin{table}[htbp]
+\centering
+\caption{Suite dei 4 dataset di benchmark generati con parametri allineati alla letteratura ($1000 \times 1000 \times 120\,\si{\meter}$, 30 scenari per categoria).}
+\label{tab:bench_suite}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcllc@{}}
+\toprule
+\textbf{Dataset} & \textbf{$N$} & \textbf{Geometria urbana} & \textbf{Ostacoli dinamici ($r \in [2,5]\,\si{\meter}$)} & \textbf{Seed} \\
+\midrule
+\texttt{bench\_urban\_manhattan} & 30 & Griglia canyon Manhattan ($\sim 71$ isolati, $\sim 22\%$ cop.) & 5 sfere, $v \in [3, 8]\,\si{\meter\per\second}$ & 42 \\
+\texttt{bench\_urban\_dense}     & 30 & Città random densa (fino a 150 edifici) & 5 sfere, $v \in [3, 8]\,\si{\meter\per\second}$ & 43 \\
+\texttt{bench\_dynamic\_fast\_5} & 30 & Campo urbano aperto (10 edifici) & 5 sfere, $v \in [5, 10]\,\si{\meter\per\second}$ & 44 \\
+\texttt{bench\_dynamic\_fast\_10}& 30 & Campo urbano aperto (10 edifici) & 10 sfere, $v \in [5, 10]\,\si{\meter\per\second}$ & 45 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Baseline Classica: 3D Reactive APF}
+In linea con i recenti studi comparativi su navigazione UAV basata su LiDAR e SAC — in particolare Lei et al.~\cite{lei2025drl}, che confrontano SAC/SAC-P contro la baseline classica APF a parità di sensori (mentre Jin et al.~\cite{jin2025hybrid} integrano l'APF in uno schema ibrido SAC--APF) — è stata implementata una baseline reattiva \textbf{3D Reactive APF}~\cite{khatib1986real} (\texttt{APFReactiveAgent.m}, sottoclasse di \texttt{rl.agent.CustomAgent}) operante all'interno dello stesso modello \texttt{SAC\_RL\_env.slx} sugli stessi 256 raggi LiDAR.
+
+Per ciascun raggio attivo con distanza $d_i < d_0 = \SI{35}{\meter}$, l'agente calcola un contributo repulsivo normalizzato rispetto al raggio di influenza ($k_{\text{rep}} = \SI{18.0}{\meter}$):
+\begin{equation}
+    m_i = k_{\text{rep}} \left(\frac{d_0 - d_i}{d_0}\right)^2 \frac{d_0}{d_i}, \qquad
+    \vec{f}_{\text{dir}} = -\sum_{i:\,d_i < d_0} m_i\,\hat{\mathbf{u}}_i,
+\end{equation}
+scalato sul raggio più critico ($\min(\max_i m_i,\, 7.5\sqrt{3})$) così che l'intensità non dipenda dal numero di raggi incidenti sulla medesima superficie. Per superare il noto limite degli stalli frontali dell'APF puro, viene sommata una componente tangenziale orizzontale (\emph{vortex/curl APF}, $k_{\text{vortex}} = 1.25$) perpendicolare alla repulsione orizzontale, ruotando infine il vettore risultante in \emph{body frame} tramite \texttt{sim\_yaw\_des} e saturandolo in $[-7.5, +7.5]^3\,\si{\meter}$. La calibrazione preventiva dei guadagni è risultata essenziale per garantire un confronto equo: con una formulazione $1/d^2$ non riscalata ($k_{\text{rep}} = 45$), l'azione media risultava di soli \SI{0.24}{\meter} (0\% di successi), mentre la formulazione normalizzata raggiunge azioni fluide di $\sim\SI{4}{\meter}$ e prestazioni competitive.
+
+Per assicurare piena simmetria sperimentale, lo script \texttt{benchmark\_agents.m} ha valutato \textbf{quattro configurazioni} sui 120 scenari (480 episodi totali, 0 errori runtime), commutando programmaticamente il blocco LiDAR in RAM:
+\begin{itemize}
+    \item \texttt{SAC\_v5\_lv1mod} vs.\ \texttt{APF\_3D\_no\_ground} (LiDAR senza terreno);
+    \item \texttt{SAC\_v6b\_lv1mod2} vs.\ \texttt{APF\_3D\_ground} (LiDAR con terreno).
+\end{itemize}
+
+\section{Metriche Quantitative Adottate}
+Seguendo lo standard consolidato in Lei et al.~\cite{lei2025drl} e \emph{FlightBench}~\cite{yu2025flightbench}, ogni episodio viene valutato mediante un insieme omogeneo di metriche di sicurezza, efficienza, qualità del moto e costo computazionale calcolate a partire dalla traiettoria reale campionata a \SI{10}{\hertz} ($\Delta t = \SI{0.1}{\second}$). Per evitare distorsioni statistiche introdotte da episodi terminati precocemente dopo pochi passi (che produrrebbero artificiosamente tempi di volo brevi, percorsi corti o errori piccoli), tutte le metriche geometriche, cinematiche e di controllo (da $d_{\min}$ a RMSE) sono mediate \textbf{esclusivamente sugli episodi conclusi con successo}, mentre i tassi di esito sono calcolati sull'intero insieme degli $N$ episodi validi.
+
+\subsection*{Metriche di Sicurezza ed Esito}
+\begin{itemize}
+    \item \textbf{Success Rate (\texttt{SR}, \%):} percentuale di episodi in cui il quadricottero raggiunge il traguardo entro la tolleranza di \SI{2}{\meter} senza incorrere in alcuna condizione di terminazione negativa.
+    \item \textbf{Scomposizione dei fallimenti (\%):} ripartizione degli episodi falliti nelle quattro cause mutuamente esclusive registrate dall'ambiente Simulink (Sezione~\ref{sec:terminazione_reward}): \emph{Collision Rate} (\texttt{Coll}, impatto con edificio o sfera dinamica per $\min(\texttt{lidar\_scan}) \le 0.01$), \emph{Ground Crash Rate} (\texttt{GrdC}, schianto al suolo per quota $z_{\text{curr}} < \SI{0}{\meter}$), \emph{Out-of-Route Rate} (\texttt{OOR}, deviazione superiore a \SI{100}{\meter} dal riferimento globale) e \emph{Timeout Rate} (\texttt{TO}, superamento della finestra di \SI{8.0}{\second} dopo l'arrivo della traiettoria desiderata al goal senza completare l'avvicinamento finale).
+    \item \textbf{Clearance geometrica minima ($d_{\min}$, \si{\meter}):} distanza euclidea minima esatta lungo l'intero episodio tra la posizione reale dell'UAV $\vec{p}(t)$ e la superficie più vicina tra tutti gli edifici (modellati come AABB) e tutte le sfere dinamiche valutate al medesimo istante ($\|\vec{p}(t) - \vec{c}_k(t)\|_2 - r_k$). Valori più elevati indicano un margine di sicurezza operativo maggiore.
+    \item \textbf{Quota minima ($z_{\min}$, \si{\meter}):} quota minima $\min_t z(t)$ raggiunta dal drone durante l'episodio, utile per valutare il margine verticale dal terreno negli scenari a bassa quota ($z_{\max} = \SI{120}{\meter}$).
+\end{itemize}
+
+\subsection*{Metriche di Efficienza della Traiettoria}
+\begin{itemize}
+    \item \textbf{Path Length Ratio ($L/L_{\text{ref}}$, adimensionale):} rapporto tra la lunghezza effettivamente percorsa dall'UAV, $L_{\text{actual}} = \sum_k \|\vec{p}_{k+1} - \vec{p}_k\|_2$, e la lunghezza $L_{\text{ref}}$ della traiettoria nominale \emph{Minimum Snap} depurata dai campioni finali di padding in hovering ($\|\Delta \vec{p}_{\text{des}}\|_2 \le 10^{-4}\,\si{\meter}$). Un valore prossimo a $1.0$ indica deviazioni contenute ed elevata efficienza geometrica.
+    \item \textbf{Flight Time ($T$, \si{\second}) e Time Ratio ($T/T_{\text{ref}}$, adimensionale):} durata complessiva dell'episodio fino al raggiungimento del goal (analoga all'\emph{Average Time Spent}, ATS, di~\cite{lei2025drl}) e suo rapporto con la durata nominale $T_{\text{ref}}$ della traiettoria di riferimento senza padding; consente di confrontare equamente scenari di lunghezza diversa.
+\end{itemize}
+
+\subsection*{Metriche di Qualità del Moto, Sforzo di Controllo e Latenza}
+\begin{itemize}
+    \item \textbf{Mean Jerk (\texttt{Jerk}, \si{\meter\per\second\cubed}):} media temporale della norma euclidea della derivata terza della posizione, stimata alle differenze finite sul passo di campionamento $\Delta t = \SI{0.1}{\second}$:
+    \begin{equation}
+        \overline{J} = \frac{1}{K} \sum_{k=1}^{K} \left\|\dddot{\vec{p}}_k\right\|_2.
+    \end{equation}
+    Costituisce una variante discreta mediata nel tempo (in norma $\ell_2$) dell'indice di fluidità basato sul jerk impiegato in \emph{FlightBench}~\cite{yu2025flightbench}: valori più bassi indicano traiettorie più lisce e minore stress sugli attuatori.
+    \item \textbf{Ampiezza media dell'azione ($\|\Delta p\|$, \si{\meter}):} media episodica della norma euclidea del vettore di spostamento residuo comandato dall'agente, $\frac{1}{N_{\text{step}}}\sum_k \|\Delta\vec{p}_{\text{body},k}\|_2$. Misura quanto aggressivamente il controllore locale corregge il riferimento globale: valori ridotti indicano un intervento parsimonioso e meno invasivo.
+    \item \textbf{Tracking RMSE (\texttt{RMSE}, \si{\meter}):} scarto quadratico medio 3D tra la traiettoria effettivamente seguita dal drone e quella nominale interpolata agli stessi istanti temporali:
+    \begin{equation}
+        \text{RMSE} = \sqrt{\frac{1}{M}\sum_{k=1}^{M}\left\|\vec{p}(t_k) - \vec{p}_{\text{des}}(t_k)\right\|_2^2}.
+    \end{equation}
+    Quantifica l'entità complessiva delle deviazioni (sia per inseguimento dinamico sia per le manovre di evitamento).
+    \item \textbf{Tempo medio di inferenza (\texttt{Inf}, \si{\milli\second}):} tempo medio di calcolo richiesto per produrre una singola azione di controllo (analogo all'\emph{Average Single Decision Time}, ASDT, in~\cite{lei2025drl}), misurato su 500 invocazioni consecutive dell'agente dopo warm-up. Verifica il rispetto del vincolo real-time di \SI{100}{\milli\second} (\SI{10}{\hertz}).
+\end{itemize}
+
+\section{Risultati Sperimentali Completi}
+La Tabella~\ref{tab:bench_overall} riporta la sintesi aggregata su tutti i 120 scenari per ciascuna delle quattro configurazioni, mentre la Tabella~\ref{tab:bench_detail} fornisce la disaggregazione completa per singolo dataset di benchmark. Per una lettura immediata dei confronti principali, la Figura~\ref{fig:bench_sr} illustra il \emph{Success Rate} per categoria e sulla media complessiva, mentre la Figura~\ref{fig:bench_outcomes} riassume la ripartizione percentuale degli esiti e il trade-off tra clearance di sicurezza ($d_{\min}$) e fluidità (\emph{Jerk medio}).
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\linewidth]{imgs/benchmark_success_rate.png}
+    \caption{Confronto del \emph{Success Rate} (\%) tra gli agenti SAC e le baseline 3D Reactive APF (con e senza rilevazione del suolo nel LiDAR) sulle quattro categorie del benchmark ($N=30$ ciascuna) e sulla media complessiva di 120 scenari.}
+    \label{fig:bench_sr}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\linewidth]{imgs/benchmark_outcomes_tradeoff.png}
+    \caption{(a) Distribuzione percentuale degli esiti sui 120 scenari per ciascuna configurazione; (b) trade-off tra fluidità della traiettoria (\emph{Jerk medio}) e margine di sicurezza dagli ostacoli ($d_{\min}$) sugli episodi conclusi con successo, con indicazione di \emph{Success Rate} e ampiezza media dell'azione $\|\Delta p\|$.}
+    \label{fig:bench_outcomes}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Risultati aggregati del benchmark su tutti i 120 scenari per configurazione (480 episodi totali, 0 errori runtime). Le metriche da $d_{\min}$ a RMSE sono mediate sugli episodi di successo.}
+\label{tab:bench_overall}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcrrrrrrrrrrrr@{}}
+\toprule
+\textbf{Modello} & \textbf{Grd} & \textbf{SR (\%)} & \textbf{Coll} & \textbf{GrdC} & \textbf{OOR} & \textbf{TO} & \textbf{$d_{\min}$} & \textbf{$L/L_{\text{ref}}$} & \textbf{$T/T_{\text{ref}}$} & \textbf{Jerk} & \textbf{$\|\Delta p\|$} & \textbf{RMSE} & \textbf{Inf} \\
+ & & & \textbf{(\%)} & \textbf{(\%)} & \textbf{(\%)} & \textbf{(\%)} & \textbf{(m)} & & & \textbf{($\text{m/s}^3$)} & \textbf{(m)} & \textbf{(m)} & \textbf{(ms)} \\
+\midrule
+\textbf{\texttt{SAC\_v5\_lv1mod}}   & No & \textbf{61.7} & \textbf{18.3} & 6.7 & \textbf{7.5} & 5.8 & 2.11 & 1.091 & \textbf{1.021} & 208.4 & \textbf{2.71} & 16.26 & 5.25 \\
+\textbf{\texttt{SAC\_v6b\_lv1mod2}} & Sì & \textbf{50.8} & 25.8 & 6.7 & 10.0 & 6.7 & \textbf{3.89} & 1.098 & 1.039 & 222.6 & 5.77 & 19.50 & 5.29 \\
+\texttt{APF\_3D\_no\_ground}        & No & 45.8 & 34.2 & 7.5 & 7.5 & \textbf{5.0} & 2.33 & \textbf{1.083} & 1.026 & \textbf{158.7} & 4.40 & \textbf{15.27} & \textbf{0.56} \\
+\texttt{APF\_3D\_ground}            & Sì & 34.2 & 37.5 & \textbf{5.0} & 15.0 & 8.3 & 2.41 & 1.099 & 1.030 & 166.4 & 4.16 & 18.07 & 0.96 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Risultati dettagliati per categoria di benchmark ($N = 30$ scenari per riga, 0 errori).}
+\label{tab:bench_detail}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lclrrrrrrrrrrrr@{}}
+\toprule
+\textbf{Modello} & \textbf{Grd} & \textbf{Dataset} & \textbf{SR} & \textbf{Coll} & \textbf{GrdC} & \textbf{OOR} & \textbf{TO} & \textbf{$d_{\min}$} & \textbf{$z_{\min}$} & \textbf{$L/L_{\text{ref}}$} & \textbf{$T$} & \textbf{Jerk} & \textbf{$\|\Delta p\|$} & \textbf{RMSE} \\
+ & & & \textbf{(\%)} & \textbf{(\%)} & \textbf{(\%)} & \textbf{(\%)} & \textbf{(\%)} & \textbf{(m)} & \textbf{(m)} & & \textbf{(s)} & \textbf{($\text{m/s}^3$)} & \textbf{(m)} & \textbf{(m)} \\
+\midrule
+\texttt{SAC\_v5} & No & \texttt{manhattan}       & \textbf{46.7} & \textbf{23.3} & 6.7 & 16.7 & 6.7 & 2.38 & 44.49 & 1.096 & 52.3 & 188.06 & \textbf{3.78} & 19.35 \\
+\texttt{SAC\_v5} & No & \texttt{urban\_dense}    & \textbf{33.3} & \textbf{36.7} & 6.7 & \textbf{10.0} & 13.3 & 2.34 & 40.30 & \textbf{1.095} & 52.4 & 198.96 & \textbf{3.23} & \textbf{14.39} \\
+\texttt{SAC\_v5} & No & \texttt{dyn\_fast\_5}    & \textbf{90.0} & \textbf{6.7} & 3.3 & \textbf{0.0} & \textbf{0.0} & 2.04 & 30.11 & 1.078 & 49.2 & 174.66 & \textbf{1.83} & 14.85 \\
+\texttt{SAC\_v5} & No & \texttt{dyn\_fast\_10}   & 76.7 & \textbf{6.7} & 10.0 & 3.3 & 3.3 & 1.93 & 29.10 & 1.103 & 47.8 & 264.47 & \textbf{2.87} & 16.84 \\
+\midrule
+\texttt{APF\_3D} & No & \texttt{manhattan}       & 36.7 & 43.3 & 6.7 & \textbf{6.7} & 6.7 & 2.31 & 45.47 & 1.097 & 52.3 & 186.86 & 4.45 & \textbf{16.99} \\
+\texttt{APF\_3D} & No & \texttt{urban\_dense}    & 20.0 & 50.0 & \textbf{0.0} & 20.0 & \textbf{10.0} & 2.52 & 41.48 & 1.102 & 50.1 & 160.62 & 4.27 & 15.74 \\
+\texttt{APF\_3D} & No & \texttt{dyn\_fast\_5}    & 70.0 & 20.0 & 6.7 & \textbf{0.0} & 3.3 & 2.54 & 26.24 & \textbf{1.070} & 49.7 & \textbf{132.43} & 3.71 & \textbf{13.61} \\
+\texttt{APF\_3D} & No & \texttt{dyn\_fast\_10}   & 56.7 & 23.3 & 16.7 & 3.3 & \textbf{0.0} & 2.01 & 23.03 & 1.084 & 47.9 & \textbf{172.15} & 5.28 & \textbf{16.06} \\
+\midrule
+\texttt{SAC\_v6b} & Sì & \texttt{manhattan}      & 30.0 & 33.3 & 6.7 & 16.7 & 13.3 & \textbf{3.83} & 34.93 & 1.104 & 55.4 & 240.47 & 6.80 & 17.17 \\
+\texttt{SAC\_v6b} & Sì & \texttt{urban\_dense}   & 26.7 & 40.0 & 6.7 & 13.3 & 13.3 & \textbf{3.58} & 38.36 & 1.105 & 54.5 & 222.19 & 6.17 & 17.27 \\
+\texttt{SAC\_v6b} & Sì & \texttt{dyn\_fast\_5}   & 66.7 & 16.7 & 6.7 & 10.0 & \textbf{0.0} & \textbf{4.41} & 30.59 & 1.131 & 50.6 & 232.25 & 4.56 & 22.51 \\
+\texttt{SAC\_v6b} & Sì & \texttt{dyn\_fast\_10}  & \textbf{80.0} & 13.3 & 6.7 & \textbf{0.0} & \textbf{0.0} & \textbf{3.59} & 29.29 & \textbf{1.066} & 48.3 & 208.08 & 6.26 & 18.60 \\
+\midrule
+\texttt{APF\_3D} & Sì & \texttt{manhattan}       & 36.7 & 46.7 & \textbf{3.3} & \textbf{6.7} & 6.7 & 2.44 & 45.53 & 1.108 & 51.5 & 191.08 & 4.43 & 19.74 \\
+\texttt{APF\_3D} & Sì & \texttt{urban\_dense}    & 13.3 & 53.3 & \textbf{0.0} & 20.0 & 13.3 & 2.23 & 56.27 & 1.098 & 49.4 & \textbf{150.84} & 3.84 & 14.77 \\
+\texttt{APF\_3D} & Sì & \texttt{dyn\_fast\_5}    & 56.7 & 13.3 & \textbf{3.3} & 13.3 & 13.3 & 2.57 & 33.14 & 1.086 & 50.0 & 141.35 & 3.62 & 16.10 \\
+\texttt{APF\_3D} & Sì & \texttt{dyn\_fast\_10}   & 30.0 & 36.7 & 13.3 & 20.0 & \textbf{0.0} & 2.15 & 29.89 & 1.112 & 47.6 & 190.55 & 4.98 & 21.23 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Discussione Critica e Confronto con la Letteratura}
+L'analisi incrociata delle Tabelle~\ref{tab:bench_overall} e~\ref{tab:bench_detail} permette di trarre cinque evidenze scientifiche principali:
+
+\begin{enumerate}
+    \item \textbf{Superiorità del SAC rispetto al 3D Reactive APF a parità di sensori:} in modalità \emph{no-ground}, \texttt{SAC\_v5\_lv1mod} supera \texttt{APF\_3D\_no\_ground} su tutte e quattro le categorie (\textbf{+15.9 pp} medi, 61.7\% vs.\ 45.8\%), quasi dimezzando il tasso di collisione (18.3\% vs.\ 34.2\%) con uno sforzo d'azione nettamente inferiore (\SI{2.71}{\meter} vs.\ \SI{4.40}{\meter}). In modalità \emph{ground}, \texttt{SAC\_v6b\_lv1mod2} supera \texttt{APF\_3D\_ground} di \textbf{+16.6 pp} medi (50.8\% vs.\ 34.2\%), raggiungendo un vantaggio di \textbf{+50.0 pp} nello scenario dinamico più impegnativo (\texttt{bench\_dynamic\_fast\_10}: 80.0\% vs.\ 30.0\%). Il margine ottenuto risulta coerente con il confronto tra approccio basato su SAC (\emph{SAC-P}) e baseline APF riportato da Lei et al.~\cite{lei2025drl} (+8.1/+11.1 pp su tre missioni con ostacoli statici a quota costante), risultando qui ulteriormente amplificato dalla presenza di ostacoli 3D veloci ($5\text{--}10\,\si{\meter\per\second}$).
+
+    \item \textbf{Conferma sperimentale simmetrica del conflitto percettivo col suolo:} l'inclusione del terreno grezzo nei raggi LiDAR produce un degrado di successo quasi identico sia in SAC ($61.7\% \to 50.8\%$, \textbf{$-10.9$ pp}) sia in APF ($45.8\% \to 34.2\%$, \textbf{$-11.6$ pp}). Tale simmetria dimostra sperimentalmente che il conflitto non è un artefatto dell'apprendimento RL, ma una proprietà intrinseca della percezione non filtrata del terreno, corroborando l'importanza del \emph{ground plane removal}~\cite{lim2021patchwork,lee2022patchworkpp}.
+
+    \item \textbf{Trade-off tra \texttt{SAC\_v5} e \texttt{SAC\_v6b} e limiti a bassa quota:} \texttt{SAC\_v5} rappresenta la soluzione migliore in termini di completamento medio (61.7\%), controllo parsimonioso ($\|\Delta p\| = \SI{2.71}{\meter}$) ed efficienza temporale ($T/T_{\text{ref}} = 1.021$). Per contro, \texttt{SAC\_v6b} garantisce una clearance media dagli ostacoli quasi doppia (\SI{3.89}{\meter} vs.\ \SI{2.11}{\meter}) e conquista il miglior risultato assoluto su \texttt{bench\_dynamic\_fast\_10} (80.0\% vs.\ 76.7\%, con meno schianti a terra: 6.7\% vs.\ 10.0\%). Va tuttavia rilevato che, a quota urbana bassa ($z_{\max} = \SI{120}{\meter}$), entrambi gli agenti registrano il 6.7\% di \texttt{GroundCrash} (8/120) a seguito di manovre evasive brusche in spazi stretti: la sola penalità nel reward non fornisce dunque garanzie \emph{hard} di sicurezza rispetto al terreno.
+
+    \item \textbf{Piena coerenza con i trend di \emph{FlightBench}:} in linea con quanto osservato da Yu et al.~\cite{yu2025flightbench}, le policy RL esibiscono un jerk medio più elevato ($208\text{--}223\,\si{\meter\per\second\cubed}$) rispetto al controllore analitico APF ($159\text{--}166\,\si{\meter\per\second\cubed}$), riflettendo manovre più reattive ma meno lisce. Analogamente, il calo di prestazioni nei canyon urbani confinati (\texttt{manhattan} e \texttt{urban\_dense}: 26.7\%--46.7\% per SAC) ricalca esattamente la difficoltà dei metodi learning-based sugli scenari \emph{Maze} di \emph{FlightBench} (30\%--50\%) ed è amplificato dal \emph{distribution shift} rispetto al training condotto solo su mappe sparse (L1/L1\_mod2 con 5--10 edifici). Su \texttt{manhattan}, tale effetto fa sì che \texttt{APF\_3D\_ground} (36.7\%) superi leggermente \texttt{SAC\_v6b} (30.0%), poiché le azioni ampie di \texttt{v6b} ($\|\Delta p\| = \SI{6.80}{\meter}$) innescano più deviazioni \emph{Fuori Rotta} (16.7\% vs.\ 6.7\%) nei corridoi stretti.
+
+    \item \textbf{Efficienza computazionale real-time:} tutti i modelli soddisfano con ampio margine il vincolo real-time di \SI{100}{\milli\second} (\SI{10}{\hertz}), con tempi di inferenza medi di \SIrange{0.56}{0.96}{\milli\second} per l'APF e \SIrange{5.25}{5.29}{\milli\second} per le reti SAC ($\sim 5\%$ del passo di controllo).
+\end{enumerate}
+
+\section{Conclusioni e Sviluppi Futuri}
+Il lavoro ha dimostrato l'efficacia di un'architettura gerarchica che combina \emph{APF-RRT*} e \emph{Minimum Snap} offline con un agente \emph{Soft Actor-Critic} residuo online su dinamica quadricottero 6-DoF. Nonostante l'addestramento limitato a scenari semplici con un singolo ostacolo statico, l'agente SAC raggiunge fino al 90\% di successo su ostacoli dinamici ad alta velocità ($5\text{--}10\,\si{\meter\per\second}$) e supera sistematicamente la baseline reattiva classica 3D APF (+16 pp medi, fino a +50 pp nei casi dinamici più complessi).
+
+Sulla base dei limiti quantitativi emersi dal benchmark, gli sviluppi futuri più promettenti riguardano:
+\begin{itemize}
+    \item \textbf{Curriculum training multi-densità:} estendere l'addestramento a una miscela di scenari sparsi e canyon urbani densi a bassa quota ($z_{\max} = \SI{120}{\meter}$) per eliminare il \emph{distribution shift} al decollo osservato su \texttt{manhattan} e \texttt{urban\_dense}.
+    \item \textbf{Safety filter deterministico in quota e attenuazione al goal:} affiancare all'uscita di \texttt{SAC\_v5} (con LiDAR filtrato dal suolo) un vincolo \emph{hard} di quota minima ($z_{\text{ref}} = \max(z_{\text{des}} + \Delta z,\, z_{\min})$) e un'attenuazione progressiva delle azioni residue nella fase finale di atterraggio, azzerando il 6.7\% residuo di \texttt{GroundCrash}.
+    \item \textbf{Estensioni algoritmiche:} integrare \emph{Prioritized Experience Replay} (SAC-P~\cite{lei2025drl}) per migliorare l'efficienza campionaria, esplorare architetture ibride SAC--APF~\cite{jin2025hybrid} e completare il confronto diretto con algoritmi DRL alternativi (TD3 e PPO) nello stesso ambiente Simulink.
+\end{itemize}

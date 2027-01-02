@@ -1,0 +1,94 @@
+\chapter{Architettura del Sistema, Modello UAV e Path Planning Globale}
+\label{chap:architettura}
+
+\section{Architettura Complessiva}
+Il sistema è implementato in \textsc{MATLAB/Simulink} (utilizzando \emph{Aerospace Blockset}, \emph{UAV Toolbox}, \emph{Optimization Toolbox}, \emph{Deep Learning Toolbox} e \emph{Reinforcement Learning Toolbox}) ed è articolato secondo lo schema a blocchi mostrato in Figura~\ref{fig:architettura_sistema}. La pianificazione globale viene eseguita offline una sola volta per ciascuno scenario urbano; la traiettoria risultante (\texttt{sim\_pos\_des}, \texttt{sim\_yaw\_des}) alimenta quindi il ciclo chiuso in Simulink (\texttt{SAC\_RL\_env.slx}) operante a \SI{10}{\hertz} ($T_s = \SI{0.1}{\second}$).
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+    node distance=0.8cm and 1.0cm,
+    block/.style={rectangle, draw, rounded corners=3pt, fill=blue!7, text width=2.8cm, align=center, minimum height=1.05cm, font=\small},
+    rlblock/.style={rectangle, draw, rounded corners=3pt, fill=orange!12, text width=2.8cm, align=center, minimum height=1.05cm, font=\small},
+    envblock/.style={rectangle, draw, rounded corners=3pt, fill=green!8, text width=2.8cm, align=center, minimum height=1.05cm, font=\small},
+    sum/.style={circle, draw, inner sep=1.5pt, font=\small\bfseries},
+    arrow/.style={-{Stealth[length=2.2mm]}, thick}
+]
+    % Offline block
+    \node[block] (map) {Mappa Urbana 3D\\(\texttt{crea\_citta.m})};
+    \node[block, right=of map] (rrt) {APF-RRT* +\\LoS Pruning};
+    \node[block, right=of rrt] (ms) {Minimum Snap\\(7\textdegree{} grado, 10 Hz)};
+
+    % Online loop
+    \node[sum, right=1.1cm of ms] (sum) {$+$};
+    \node[envblock, right=0.9cm of sum] (uav) {UAV Subsystem\\(PID + Mixing + 6-DoF)};
+    \node[envblock, below=1.1cm of uav] (obs) {Ray Tracing LiDAR\\(256 raggi) + Stato};
+    \node[rlblock, left=1.8cm of obs] (agent) {Agente SAC\\(Policy Gaussiana)};
+    \node[rlblock, above=0.9cm of agent] (b2w) {\texttt{bodyToWorld}\\($\psi_{\text{des}}$)};
+    \node[envblock, below=1.0cm of obs] (rew) {\texttt{Reward\_Calculation}\\+ Terminazione};
+
+    % Arrows Offline
+    \draw[arrow] (map) -- (rrt);
+    \draw[arrow] (rrt) -- (ms);
+    \draw[arrow] (ms) -- node[above, font=\scriptsize] {$\vec{p}_{\text{des}}, \psi_{\text{des}}$} (sum);
+
+    % Arrows Online
+    \draw[arrow] (sum) -- node[above, font=\scriptsize] {$\vec{p}_{\text{ref}}$} (uav);
+    \draw[arrow] (uav) -- node[right, font=\scriptsize] {$X_e, V_b, q$} (obs);
+    \draw[arrow] (obs) -- node[above, font=\scriptsize] {Obs (267)} (agent);
+    \draw[arrow] (agent) -- node[left, font=\scriptsize] {$\Delta\vec{p}_{\text{body}}$} (b2w);
+    \draw[arrow] (b2w) -| node[pos=0.25, above, font=\scriptsize] {$\Delta\vec{p}_{\text{world}}$} (sum);
+    \draw[arrow] (obs) -- node[right, font=\scriptsize] {raggi, $z$, $d_{\min}$} (rew);
+    \draw[arrow] (rew) -| node[pos=0.25, below, font=\scriptsize] {$R_t$, \texttt{isdone}} (agent);
+\end{tikzpicture}%
+}
+\caption{Architettura complessiva gerarchica: pianificazione globale offline (\emph{APF-RRT*} + \emph{Minimum Snap}) e ciclo chiuso di controllo locale RL (\texttt{SAC\_RL\_env.slx}) a \SI{10}{\hertz}.}
+\label{fig:architettura_sistema}
+\end{figure}
+
+\section{Implementazione del Path Planning Globale}
+
+\subsection{Generazione Procedurale dell'Ambiente Urbano}
+Lo script \texttt{crea\_citta.m} costruisce mappe urbane 3D procedurali generando edifici parallelepipedi non sovrapposti (matrice dei vertici $\mathbf{v} \in \mathbb{R}^{8 \times 3 \times n_{\text{collision}}}$) con controllo della densità massima (copertura areale inferiore al 45\%) e distribuzione multi-livello delle altezze in funzione di $z_{\max}$. I punti di partenza $q_{\text{start}}$ e arrivo $q_{\text{goal}}$ vengono campionati garantendo l'assenza di collisioni entro un margine di sicurezza (\SI{15}{\meter} o 1\% del lato della mappa), una distanza euclidea minima orizzontale e una separazione verticale significativa tra partenza e destinazione.
+
+\subsection{APF-RRT* e Line-of-Sight Pruning}
+Lo script \texttt{run\_path\_planning.m} richiama l'algoritmo \texttt{run\_apf\_rrt\_star.m}, che estende in ambiente urbano 3D e con \emph{rewiring} esplicito RRT* lo schema 2D di RRT migliorato con APF proposto da Teng e Wang~\cite{teng2024path}, adottando una formulazione vettorizzata per favorire semplicità ed efficienza in \textsc{MATLAB}:
+\begin{itemize}
+    \item \textbf{Campionamento con goal bias implicito:} il punto $q_{\text{rand}}$ è campionato in una sfera di raggio $r_{\text{create}} = \SI{800}{\meter}$ centrata sull'ultimo nodo aggiunto; qualora $q_{\text{rand}}$ cada in collisione o fuori dai limiti della mappa, viene forzato a $q_{\text{goal}}$, accelerando la convergenza.
+    \item \textbf{Steering guidato da APF:} dal nodo più vicino $q_{\text{near}}$, il nuovo nodo è calcolato con passo $\rho = \SI{50}{\meter}$, coefficiente attrattivo $k_{\text{att}} = 1.5$ verso $q_{\text{goal}}$ e forza repulsiva $k_{\text{rep}} = 1.5$ dagli edifici entro $1.2\,v_r$:
+    \begin{equation}
+        q_{\text{new}} = q_{\text{near}} + \rho\left(\hat{d}_{\text{rand}} + k_{\text{att}}\,\hat{d}_{\text{goal}}\right) + \vec{F}_{\text{rep}}.
+    \end{equation}
+    \item \textbf{Rewiring RRT* e controllo collisioni:} il genitore ottimo viene scelto entro $r_{\text{rewire}} = \SI{150}{\meter}$ verificando ogni segmento a passo \SI{5.0}{\meter} con un margine di sicurezza dagli edifici pari a \SI{10.0}{\meter}. La ricerca termina entro \texttt{goal\_tol} $= \SI{55}{\meter}$ (massimo \num{30000} iterazioni).
+    \item \textbf{Line-of-Sight Pruning (\texttt{prune\_path\_los.m}):} procede in modo \emph{greedy} collegando ciascun waypoint al nodo successivo più lontano che garantisca visibilità libera con margine \SI{10.0}{\meter}, riducendo tipicamente il percorso da 8--13 waypoint grezzi a 2--8 waypoint essenziali.
+\end{itemize}
+
+\subsection{Traiettoria Minimum Snap di Settimo Grado}
+In \texttt{MinimumSnapCorridors\_3D.m}, i waypoint essenziali vengono preliminarmente \textbf{densificati} mediante interpolazione lineare ogni \SI{30.0}{\meter}, al fine di vincolare strettamente la spline polinomiale ai segmenti sicuri e prevenire oscillazioni verso gli edifici. Il tempo allocato a ciascun segmento è $\Delta t_i = \max(\|p_{i+1} - p_i\|_2 / v_{\text{avg}},\, \SI{1.0}{\second})$ con velocità media nominale $v_{\text{avg}} = \SI{15}{\meter\per\second}$ (con picchi fino a circa \SI{20}{\meter\per\second}).
+
+Il problema QP~\eqref{eq:min_snap} con polinomi di 7\textdegree{} grado ($n_{\text{order}} = 7$) viene risolto indipendentemente sui tre assi tramite \texttt{quadprog} (\texttt{interior-point-convex}, con regolarizzazione $+10^{-6}\mathbf{I}$ sulla matrice $\mathbf{Q}$ per garantire stabilità numerica), imponendo:
+\begin{itemize}
+    \item posizione esatta e derivate nulle fino al jerk ($d \in \{0,1,2,3\}$) ai punti iniziale e finale;
+    \item passaggio esatto per tutti i waypoint intermedi densificati ($d = 0$);
+    \item continuità delle derivate fino al quinto ordine ($d \in \{0,\dots,5\}$) tra segmenti consecutivi.
+\end{itemize}
+Per scelta implementativa volta a ridurre i tempi di calcolo nella generazione batch di centinaia di scenari, il \emph{Safe Flight Corridor} cubico di raggio \SI{5}{\meter} viene impiegato a scopo di visualizzazione, mentre la sicurezza rispetto agli edifici è garantita dalla combinazione del margine di \SI{10}{\meter} nel pruning e della densificazione ogni \SI{30}{\meter}. La curva viene infine campionata a \SI{10}{\hertz} da \texttt{estrai\_timeseries.m}, producendo \texttt{sim\_pos\_des}, \texttt{sim\_vel\_des} (differenze finite) e \texttt{sim\_yaw\_des} ($\operatorname{unwrap}(\operatorname{atan2}(v_y, v_x))$).
+
+\section{Modello Fisico del Quadricottero 6-DoF e Controllo}
+Il sottosistema UAV integrato in \texttt{SAC\_RL\_env.slx} (derivato dal modello tunato in \texttt{modello\_new/QuadcopterModel\_testTuning.slx}) riproduce la dinamica completa a 6 gradi di libertà del quadricottero e i relativi loop di controllo a cascata (Figura~\ref{fig:uav_subsystem}):
+\begin{enumerate}
+    \item \textbf{Control System (PID a cascata):} il blocco \emph{XY Control} trasforma gli errori di posizione orizzontale $(X_{\text{ref}} - X,\, Y_{\text{ref}} - Y)$ in riferimenti desiderati di \emph{Roll} e \emph{Pitch} tenendo conto dello \emph{yaw} corrente; \emph{Altitude Control} regola la spinta verticale (\emph{Thrust}) sull'asse $Z$; \emph{Attitude Control} impiega tre controllori PID indipendenti per \emph{Roll}, \emph{Pitch} e \emph{Yaw}.
+    \item \textbf{Propeller Speed, Force e Torque:} una \emph{Motor Mixing Matrix} mappa i comandi $[\text{Thrust}, \text{Roll}, \text{Pitch}, \text{Yaw}]$ nelle velocità angolari delle quattro eliche (soggette a saturazione fisica tramite \emph{Propeller Speed Limiter}). Sulla base della geometria dei bracci e delle costanti aerodinamiche $k_p, k_m$, vengono ricavate la forza di spinta $F_z$ in \emph{body frame} e i momenti meccanici $M_{xyz}$.
+    \item \textbf{Environment e Dinamica 6-DoF:} combinando spinta, gravità $F_g$ e resistenza aerodinamica $F_{\text{drag}}$, il blocco \texttt{6DOF (Quaternion)} integra le equazioni del moto restituendo lo stato aggiornato ($X_e$ convertita in coordinate con $Z$ positivo verso l'alto, $V_e$, $\omega_b$, angoli di Eulero \texttt{rpy}), inviato in retroazione allo step successivo mediante blocco \texttt{Memory}.
+\end{enumerate}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.92\linewidth]{imgs/UAV_subsystem.png}
+    \caption{Schema a blocchi del sottosistema UAV in Simulink: controllori PID a cascata, mixing delle eliche, calcolo forze/momenti e integratore dinamico 6-DoF a quaternioni.}
+    \label{fig:uav_subsystem}
+\end{figure}
+
+\section{Gestione degli Scenari e Ottimizzazione per Fast Restart}
+Ogni scenario di simulazione è memorizzato come struttura \textsc{MATLAB} contenente la mappa urbana, le timeseries della traiettoria globale e l'array \texttt{dynamic\_obstacles} di sfere caratterizzate da posizione iniziale $\vec{p}_0$, velocità costante $\vec{v}$ e raggio $r$. Al fine di abilitare la modalità \textbf{Fast Restart} di Simulink — fondamentale per evitare la ricompilazione del modello tra episodi consecutivi durante il training e il testing batch — la funzione di padding uniforma tutti gli scenari di un dataset alla lunghezza massima \texttt{MAX\_STEPS} (mantenendo un \emph{hovering} stazionario sul goal nella coda di padding) e fissa rigidamente a 10 la dimensione dell'array \texttt{dynamic\_obstacles} (riempiendo gli slot inattivi con sfere di raggio nullo). Durante il training, \texttt{localResetFcn} (\texttt{get\_RL\_env.m}) estrae gli scenari mediante permutazione casuale senza ripetizione, inizializzando il drone in $q_{\text{start}}$ con velocità nulla e orientamento allineato allo \emph{yaw} iniziale della traiettoria.

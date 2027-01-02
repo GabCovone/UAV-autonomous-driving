@@ -1,0 +1,119 @@
+\chapter{Addestramento, Evoluzione Iterativa e Gestione del Terreno}
+\label{chap:training}
+
+\section{Protocollo di Addestramento e Dataset di Sviluppo}
+L'addestramento degli agenti SAC è stato condotto mediante lo script \texttt{train\_agent.m} fino a un massimo di 5000 episodi, interrompendo manualmente il processo al raggiungimento della stabilizzazione delle prestazioni di validazione (o all'insorgere di fenomeni di overfitting). Ogni 100 episodi, un valutatore personalizzato (\texttt{evaluationFcn.m}) esegue 8 episodi di validazione in modalità deterministica (\texttt{UseExplorationPolicy = false}) con seed fissi, calcolando la \textbf{mediana} dei reward cumulativi e salvando il relativo checkpoint (\texttt{saved\_agent}). Per il testing finale sono stati selezionati i checkpoint con statistica di validazione più elevata e coerente con l'andamento del training.
+
+Per valutare progressivamente l'apprendimento e la capacità di generalizzazione, sono stati generati tramite \texttt{genera\_tutti\_i\_dataset.m} diversi livelli di scenari sintetici (Tabella~\ref{tab:dev_datasets}).
+
+\begin{table}[htbp]
+\centering
+\caption{Dataset di sviluppo e validazione generati per l'addestramento e l'evoluzione degli agenti.}
+\label{tab:dev_datasets}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lccccl@{}}
+\toprule
+\textbf{Livello} & \textbf{Mappa ($X\times Y\times Z$)} & \textbf{Edifici} & \textbf{Sfere ($r \in [2,5]\,\si{\meter}$)} & \textbf{Train / Val / Test} & \textbf{Ruolo} \\
+\midrule
+\textbf{L1} (\texttt{lv1mod}) & $800\times 800\times 800\,\si{\meter}$ & 5 & 1 statica & 80 / 20 / 20 & Training base + Test \\
+\textbf{L1\_mod2} & $800\times 800\times 800\,\si{\meter}$ & 10 & 1 statica (80\% discesa) & 100 / 20 / 20 & Training atterraggio (\texttt{v6}) \\
+\textbf{L1\_ground} & $800\times 800\times 50\,\si{\meter}$ & 5 & 1 statica (bassa quota) & -- / -- / 20 & Stress-test suolo \\
+\textbf{L2} & $1000\times 1000\times 1000\,\si{\meter}$ & 40 & 0 (solo edifici) & 200 / 25 / 25 & Verifica path globale \\
+\textbf{L3} & $1000\times 1000\times 1000\,\si{\meter}$ & 5 & 5 dinamiche & 200 / 25 / 25 & Test ostacoli dinamici \\
+\textbf{L4} & $2000\times 2000\times 1000\,\si{\meter}$ & 50 & 10 miste (casuali) & 200 / 25 / 25 & Test urbano integrato \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Una scelta progettuale rilevante è stata quella di eseguire il training \textbf{esclusivamente sugli scenari L1 / L1\_mod2} (con una singola sfera statica). Poiché il planner globale gestisce già la navigazione attorno agli edifici e l'agente opera su osservazioni locali egocentriche, la policy appresa nel schivare un singolo ostacolo statico ha dimostrato di generalizzare efficacemente anche a gruppi di 5--10 ostacoli in movimento (L3, L4), riducendo drasticamente i tempi di addestramento.
+
+\section{Evoluzione Iterativa degli Agenti (Ablation Study)}
+Lo sviluppo dell'agente RL ha attraversato sei iterazioni principali (Tabella~\ref{tab:agent_evolution}), ciascuna guidata dall'analisi diagnostica dei fallimenti registrati nei log di simulazione (\texttt{registro\_morti.txt}).
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Cronologia delle principali iterazioni progettuali dell'agente SAC.}
+\label{tab:agent_evolution}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lp{10.8cm}@{}}
+\toprule
+\textbf{Versione} & \textbf{Modifiche chiave introdotte rispetto alla versione precedente} \\
+\midrule
+\texttt{v1}--\texttt{v2} & Prime prove con LiDAR a \SI{20}{\meter}: rilevamento insufficiente per schivare ostacoli a \SI{20}{\meter\per\second} e primi fenomeni di stallo/timeout al goal. \\
+\texttt{v3} (\texttt{lv1mod}) & Portata LiDAR aumentata a \SI{50}{\meter}; limite azioni a $\pm\SI{7.5}{\meter}$; sostituzione della distanza scalare con il vettore 3D \texttt{goal\_vec\_norm}; aggiunta di \texttt{d\_min}, timer di timeout al goal e inizializzazione controllata dell'actor. \\
+\texttt{v4} (\texttt{lv1mod}) & Separazione del flag \texttt{timeout} dalla deviazione eccessiva; disaccoppiamento della penalità suolo (soglia iniziale \SI{15}{\meter}) da quella ostacoli; velocità ruotata in \emph{body frame}; tuning stabilità SAC ($\tau = 10^{-3}$, lr ridotti). \\
+\texttt{v5a} & Introduzione dell'osservazione dedicata \texttt{altitude\_norm} sul cono inferiore di \ang{30}. \\
+\texttt{v5} (\texttt{lv1mod}) & Addestramento con \texttt{tolleranza\_goal = 10 m} e penalità suolo ridotta per disaccoppiare la schivata dall'atterraggio; valutato con \texttt{tolleranza\_goal = 2 m} e \textbf{senza rilevazione del terreno nel LiDAR}. \\
+\texttt{v6} (\texttt{lv1mod}) & Ripristino di \texttt{tolleranza\_goal = 2 m} anche in training e riduzione soglia penalità suolo da \SI{15}{\meter} a \SI{3}{\meter} (checkpoint \texttt{v6a} ep.\ 1600, \texttt{v6b} ep.\ 1100). \\
+\texttt{v6} (\texttt{lv1mod2}) & Stessa configurazione di \texttt{v6} addestrata su \texttt{train\_scenarios\_L1\_mod2} (100 scenari, 10 edifici, \textbf{80\% traiettorie in discesa}) per forzare l'apprendimento dell'atterraggio con suolo attivo nel LiDAR (checkpoint \texttt{v6a} ep.\ 2700, \texttt{v6b} ep.\ 3400). \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+I risultati raccolti sugli scenari di sviluppo tramite \texttt{report\_agent.m} sono sintetizzati nella Tabella~\ref{tab:dev_results}.
+
+\begin{table}[htbp]
+\centering
+\caption{Risultati delle versioni principali sugli scenari di sviluppo L1, L3, L4 e \texttt{L1\_ground} (tasso di successo e scomposizione dei fallimenti; nel test ablativo di \texttt{v5\_lv1mod} con suolo attivo il restante 5.0\% corrisponde a 1 episodio terminato al limite massimo di step).}
+\label{tab:dev_results}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lllcccccc@{}}
+\toprule
+\textbf{Agente} & \textbf{LiDAR Suolo} & \textbf{Dataset ($N$)} & \textbf{Successi} & \textbf{Coll.} & \textbf{Terra} & \textbf{Fuori Rotta} & \textbf{Timeout} \\
+\midrule
+\texttt{v3\_lv1mod} & Con suolo & L1 (20) / L3 (25) & 65.0\% / 64.0\% & 5.0\% / 32.0\% & 0.0\% / 0.0\% & 25.0\% / 4.0\% & 5.0\% / 0.0\% \\
+\texttt{v3\_lv1mod} & Senza suolo & L1 (20) / L3 (25) & 90.0\% / 68.0\% & 5.0\% / 32.0\% & 0.0\% / 0.0\% & 0.0\% / 0.0\% & 5.0\% / 0.0\% \\
+\texttt{v4\_lv1mod} & Con suolo & L1 (20) / L3 (25) & 60.0\% / 60.0\% & 5.0\% / 20.0\% & 10.0\% / 0.0\% & 10.0\% / 20.0\% & 15.0\% / 0.0\% \\
+\midrule
+\textbf{\texttt{v5\_lv1mod}} & \textbf{Senza suolo} & \textbf{L1\_ground (20)} & \textbf{100.0\%} & 0.0\% & 0.0\% & 0.0\% & 0.0\% \\
+\textbf{\texttt{v5\_lv1mod}} & \textbf{Senza suolo} & \textbf{L1 (20)} & \textbf{90.0\%} & 5.0\% & 0.0\% & 0.0\% & 5.0\% \\
+\textbf{\texttt{v5\_lv1mod}} & \textbf{Senza suolo} & \textbf{L3 (25)} & \textbf{92.0\%} & 4.0\% & 0.0\% & 0.0\% & 4.0\% \\
+\textbf{\texttt{v5\_lv1mod}} & \textbf{Senza suolo} & \textbf{L4 (25)} & \textbf{84.0\%} & 12.0\% & 0.0\% & 0.0\% & 4.0\% \\
+\texttt{v5\_lv1mod} & Con suolo \emph{(abl.)} & L1 (20) & 65.0\% & 5.0\% & 0.0\% & 0.0\% & 25.0\% \\
+\midrule
+\texttt{v6a\_lv1mod2} & Con suolo & L1 (20) / L2 (25) / L4 (25) & 85.0\% / 84.0\% / 60.0\% & 0.0\% / 0.0\% / 28.0\% & 0.0\% & 0.0\% / 8.0\% / 8.0\% & 15.0\% / 8.0\% / 4.0\% \\
+\textbf{\texttt{v6b\_lv1mod2}} & \textbf{Con suolo} & \textbf{L1 (20)} & \textbf{85.0\%} & 5.0\% & \textbf{0.0\%} & 0.0\% & 10.0\% \\
+\textbf{\texttt{v6b\_lv1mod2}} & \textbf{Con suolo} & \textbf{L3 (25)} & \textbf{88.0\%} & \textbf{0.0\%} & \textbf{0.0\%} & 8.0\% & 4.0\% \\
+\textbf{\texttt{v6b\_lv1mod2}} & \textbf{Con suolo} & \textbf{L4 (25)} & \textbf{72.0\%} & \textbf{4.0\%} & \textbf{0.0\%} & 20.0\% & 4.0\% \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Curve di Apprendimento dei Modelli Finali}
+Le Figure~\ref{fig:training_v5} e~\ref{fig:training_v6} riportano gli andamenti del training monitor di \textsc{MATLAB} per i due modelli selezionati per il confronto finale, evidenziando il reward per episodio (\emph{Episode reward}), la media mobile (\emph{Average reward}), la stima iniziale della funzione valore del critic (\emph{Episode Q0}) e la mediana dei reward sugli 8 scenari di validazione deterministica calcolata ogni 100 episodi (\emph{Evaluation statistic}).
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\linewidth]{imgs/training_v5_lv1mod.png}
+    \caption{Curva di apprendimento del miglior agente senza rilevazione del suolo (\texttt{SAC\_v5\_lv1mod}, 2692 episodi, durata 1h\,45m). Si osserva una transizione netta intorno all'episodio 1100, con \emph{Evaluation statistic} deterministica fino a $\approx +275$ e stima \emph{Episode Q0} stabile senza divergenze.}
+    \label{fig:training_v5}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\linewidth]{imgs/training_v6_lv1mod2.png}
+    \caption{Curva di apprendimento del training su \texttt{L1\_mod2} con rilevazione del suolo nel LiDAR (3766 episodi, durata 2h\,58m), da cui è stato selezionato il checkpoint \texttt{SAC\_v6b\_lv1mod2} (ep.\ 3400). La salita tra gli episodi 1100 e 2000 è più graduale, fino a convergere su \emph{Average reward} $\approx +303$ ed \emph{Evaluation statistic} stabilmente in $[+340, +390]$.}
+    \label{fig:training_v6}
+\end{figure}
+
+Il confronto tra le due curve di addestramento evidenzia tre aspetti rilevanti:
+\begin{itemize}
+    \item \textbf{Stabilità del critic (\emph{Episode Q0}):} in entrambi i run la stima iniziale del valore rimane limitata e prossima allo zero (circa $0 \div +15$ per \texttt{v5\_lv1mod} e $+1.94$ a fine training per \texttt{v6\_lv1mod2}), confermando l'efficacia della doppia rete critic clipped di SAC e dei learning rate conservativi ($\alpha = 10^{-4}$, $\tau = 10^{-3}$) nel prevenire fenomeni di sovrastima o divergenza.
+    \item \textbf{Dinamica di convergenza:} \texttt{SAC\_v5\_lv1mod} mostra una fase esplorativa iniziale (episodi 1--1050, \emph{Average reward} $\approx -300 \div -200$) seguita da una transizione netta attorno all'episodio 1100 verso un regime stabile (con picchi di \emph{Evaluation statistic} $\approx +275$ attorno all'episodio 2500). Nel run \texttt{v6\_lv1mod2} la risalita tra gli episodi 1100 e 2000 è più graduale e richiede circa 1000 episodi aggiuntivi per raggiungere la piena stabilità (episodi 2200--3766, \emph{Average reward} finale $+302.78$, \emph{Evaluation statistic} finale $+382.27$), riflettendo la maggiore complessità percettiva indotta dalla presenza simultanea del suolo nel LiDAR e dall'80\% di traiettorie in discesa.
+    \item \textbf{Incomparabilità diretta dei reward assoluti:} l'oscillazione ampia dell'\emph{Episode reward} in regime convergente è attesa in SAC per effetto della policy stocastica di esplorazione (mentre la valutazione deterministica resta stabilmente elevata). Inoltre, il reward medio numericamente più alto di \texttt{v6\_lv1mod2} rispetto a \texttt{v5\_lv1mod} non implica di per sé una superiore generalizzazione \emph{out-of-distribution}, poiché i due training differiscono per distribuzione degli scenari (\texttt{L1} vs.\ \texttt{L1\_mod2}) e parametri del reward shaping (tolleranza al goal e soglia di penalità suolo). Per questo motivo il confronto oggettivo richiede metriche indipendenti dal reward su un benchmark comune (Capitolo~\ref{chap:benchmark}).
+\end{itemize}
+
+\section{Analisi del Conflitto Percettivo col Terreno e Soluzioni Ottime}
+L'analisi comparativa della Tabella~\ref{tab:dev_results} mette in luce la criticità centrale emersa nel progetto: quando il piano del terreno è incluso nei raggi LiDAR, l'agente percepisce il suolo come un ostacolo esteso durante la discesa verso obiettivi a bassa quota, rallentando o oscillando fino al \texttt{timeout} (come confermato dall'ablation su \texttt{v5}, che passa dal 90.0\% al 65.0\% su L1 con un 25.0\% di timeout riattivando il suolo nel LiDAR).
+
+Per gestire questo trade-off sono state individuate due soluzioni ottime complementari:
+\begin{enumerate}
+    \item \textbf{Miglior agente senza rilevazione del suolo (\texttt{SAC\_v5\_lv1mod}):} ottiene le prestazioni più elevate e regolari su L1 (90\%), L3 (92\%), L4 (84\%) e \texttt{L1\_ground} (100\%). Dal punto di vista ingegneristico, escludere il terreno dal modulo di evitamento ostacoli è coerente con le pipeline LiDAR 3D reali basate su \emph{ground plane removal}~\cite{lim2021patchwork,lee2022patchworkpp} (in cui una quota preponderante dei punti LiDAR viene segmentata come suolo e filtrata prima del clustering degli ostacoli) e con l'architettura a macchina a stati dei \emph{flight stack} reali, che disaccoppiano crociera e atterraggio. Come limite esplicito, tale approccio assume un terreno piano noto ($z = 0$) già rispettato dal planner globale e resta potenzialmente esposto a manovre evasive verso il basso a bassissima quota se non affiancato da un vincolo di quota minima.
+    \item \textbf{Miglior agente con rilevazione del suolo (\texttt{SAC\_v6b\_lv1mod2}, checkpoint ep.\ 3400):} addestrato su \texttt{L1\_mod2} con 80\% di traiettorie in discesa, riesce a evitare attivamente il terreno (0\% di schianti a terra su L1, L3 e L4) e riduce drasticamente le collisioni (0\% su L3, 4\% su L4). Il prezzo pagato per la risoluzione congiunta di schivata e atterraggio è una policy più reattiva e conservativa, che su L4 porta al 20\% di episodi \emph{Fuori Rotta}.
+\end{enumerate}
+
+Per verificare in modo imparziale e rigoroso il comportamento di entrambi gli agenti in condizioni operative più realistiche e rispetto a una baseline classica dello stato dell'arte, nel Capitolo~\ref{chap:benchmark} viene introdotto un protocollo di benchmarking dedicato.

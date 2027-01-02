@@ -1,0 +1,159 @@
+\chapter{Evitamento Ostacoli Locale tramite Soft Actor-Critic}
+\label{chap:rl}
+
+\section{Formulazione del Problema come MDP}
+Il problema di evitamento ostacoli locale è modellato come un \emph{Markov Decision Process} (MDP) a tempo discreto con passo di campionamento $T_s = \SI{0.1}{\second}$ (\SI{10}{\hertz}), allineato al passo di decisione adottato nei recenti framework DRL per UAV~\cite{lei2025drl,jin2025hybrid}. A ogni istante $t$, l'agente riceve un vettore di osservazioni $\mathbf{o}_t \in \mathbb{R}^{267}$, genera un'azione continua $\mathbf{a}_t \in [-7.5, +7.5]^3\,\si{\meter}$ e riceve un reward scalare $R_t$ insieme al segnale binario di terminazione \texttt{isdone}.
+
+\section{Spazio delle Azioni e Dimensionamento Fisico}
+L'agente produce deviazioni residue di posizione $\mathbf{a}_t = [\Delta x_b, \Delta y_b, \Delta z_b]^\top$ espresse nel \emph{body frame} del quadricottero. Prima di essere sommate alla posizione desiderata $\vec{p}_{\text{des}}(t)$ proveniente dal planner globale, le azioni vengono convertite in \emph{world frame} tramite rotazione attorno allo \emph{yaw} di riferimento $\psi$:
+\begin{equation}
+    \Delta \vec{p}_{\text{world}} =
+    \begin{bmatrix}
+        \cos\psi & -\sin\psi & 0 \\
+        \sin\psi & \cos\psi  & 0 \\
+        0        & 0         & 1
+    \end{bmatrix}
+    \Delta \vec{p}_{\text{body}}.
+    \label{eq:body_to_world}
+\end{equation}
+
+La scelta del limite massimo pari a $\pm\SI{7.5}{\meter}$ per ciascuna componente deriva da un dimensionamento fisico diretto: dovendo schivare ostacoli sferici di raggio massimo $r_{\max} = \SI{5.0}{\meter}$ con un ingombro fisico del quadricottero pari a $r_{\text{drone}} = \SI{0.5}{\meter}$, lo spostamento minimo richiesto è \SI{5.5}{\meter}. Aggiungendo un margine operativo di \SI{2.0}{\meter} per compensare il ritardo dinamico e la saturazione del loop esterno dei PID XY in risposta a variazioni improvvise di riferimento, si perviene al vincolo $\pm\SI{7.5}{\meter}$ per componente (applicato componente per componente anziché in norma euclidea per favorire schivate puramente laterali o verticali).
+
+\section{Sensore LiDAR Simulato e Spazio delle Osservazioni}
+
+\subsection{Ray Tracing Sferico su Sfera di Fibonacci}
+La percezione locale degli ostacoli è affidata al blocco \texttt{estrai\_lidar\_scan} in \texttt{SAC\_RL\_env.slx}, che simula un LiDAR sferico 3D tramite \textbf{256 raggi} distribuiti uniformemente su una sfera unitaria mediante la \emph{Sfera di Fibonacci}:
+\begin{equation}
+    z_i = 1 - \frac{2i}{N_{\text{rays}} - 1}, \qquad
+    \theta_i = \pi(3 - \sqrt{5})\,i, \qquad
+    \hat{\mathbf{u}}_i = \begin{bmatrix} \sqrt{1 - z_i^2}\cos\theta_i \\ \sqrt{1 - z_i^2}\sin\theta_i \\ z_i \end{bmatrix},
+\end{equation}
+con $i = 0, \dots, 255$.
+
+Il raggio massimo di rilevazione è fissato a $R_{\max} = \SI{50.0}{\meter}$: poiché le traiettorie Minimum Snap possono raggiungere velocità fino a \SI{20}{\meter\per\second}, tale portata garantisce un orizzonte temporale massimo di reazione pari a $\SI{50}{\meter} / \SI{20}{\meter\per\second} = \SI{2.5}{\second}$ (un valore inferiore, come i \SI{20}{\meter} usati nelle prime versioni, si era dimostrato fisicamente insufficiente per completare le manovre evasive).
+
+A ogni step il ray tracing calcola l'intersezione minima lungo ciascun raggio con tre classi geometriche:
+\begin{enumerate}
+    \item \textbf{Edifici statici (AABB):} mediante \emph{Slab Method} vettorizzato con pre-filtraggio spaziale sugli edifici entro $\pm R_{\max}$ dalla posizione del drone.
+    \item \textbf{Ostacoli sferici statici e dinamici:} valutando analiticamente l'intersezione raggio-sfera rispetto alla posizione istantanea $\vec{c}_k(t) = \vec{p}_{0,k} + \vec{v}_k t$ di ciascuna sfera attiva. La scansione risultante a questo stadio viene salvata separatamente come \texttt{lidar\_scan\_no\_ground} (normalizzata in $[0,1]$).
+    \item \textbf{Piano del terreno ($z = \SI{-0.5}{\meter}$):} per i raggi orientati verso il basso ($u_{i,z} < 0$), calcolando $t_{\text{ground}} = (-0.5 - z_{\text{drone}}) / u_{i,z}$ e aggiornando \texttt{lidar\_scan} prima della normalizzazione su $R_{\max}$.
+\end{enumerate}
+
+A valle della scansione vengono estratti due indicatori scalari fondamentali: la distanza minima normalizzata dagli ostacoli escluso il suolo $d_{\min} = \min(\texttt{lidar\_scan\_no\_ground})$ e l'altitudine libera normalizzata verso il basso \texttt{altitude\_norm}, valutata come minimo dei raggi all'interno di un cono stretto di circa $\ang{30}$ dalla verticale ($u_{i,z} \le -0.866$), così da evitare che pareti verticali laterali vengano confuse con la prossimità al suolo.
+
+\subsection{Composizione del Vettore di Osservazione (267 Feature)}
+Il vettore completo di osservazione (definito in \texttt{get\_obsInfo\_actInfo.m}, con \texttt{delays = 1}) combina 256 misure LiDAR, 8 variabili di stato e contesto geometrico (velocità lineare, vettore verso il goal, clearance minima e altitudine libera) e 3 componenti di errore di posizione, per un totale di \textbf{267 feature} (Tabella~\ref{tab:obs_space}). Ogni segnale è normalizzato per stabilizzare il training delle reti neurali — prassi standard nel DRL per UAV~\cite{lei2025drl} — ed è direttamente correlato a uno specifico termine della funzione di reward.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Composizione dello spazio delle osservazioni ($\dim(\mathcal{O}) = 267$).}
+\label{tab:obs_space}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}llcp{7.2cm}@{}}
+\toprule
+\textbf{Indici} & \textbf{Segnale} & \textbf{Dim.} & \textbf{Descrizione e normalizzazione} \\
+\midrule
+1--256   & \texttt{lidar\_scan}    & 256 & Distanze LiDAR normalizzate in $[0, 1]$ su $R_{\max} = \SI{50}{\meter}$ (\texttt{0}: impatto; \texttt{1}: spazio libero $\ge \SI{50}{\meter}$). \\
+257--259 & \texttt{state\_norm}    & 3   & Velocità lineare del drone ($V_b$) ruotata tramite \texttt{worldToBody} rispetto a $\psi_{\text{des}}$, normalizzata per $v_{\max} = \SI{30}{\meter\per\second}$ e saturata in $[-1, 1]$. \\
+260--262 & \texttt{errors\_body}   & 3   & Errore di inseguimento $(\vec{p}_{\text{des}} - \vec{p}_{\text{curr}})$ normalizzato per \SI{100}{\meter}, saturato in $[-1, 1]$ e ruotato in \emph{body frame} rispetto a $\psi_{\text{des}}$. \\
+263--265 & \texttt{goal\_vec\_norm} & 3   & Vettore verso il goal ruotato rispetto a $\psi_{\text{des}}$ con normalizzazione liscia $\tanh\big((\vec{p}_{\text{goal}} - X_e)_{\text{body}} / 50.0\big) \in (-1, 1)^3$. \\
+266      & \texttt{d\_min}         & 1   & Distanza minima normalizzata da edifici e sfere (\emph{senza terreno}), usata nella penalità ostacoli. \\
+267      & \texttt{altitude\_norm} & 1   & Distanza minima normalizzata nel cono inferiore a $\sim\ang{30}$ ($u_{i,z} \le -0.866$), usata nella penalità suolo. \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Architettura delle Reti Neurali e Iperparametri SAC}
+La scelta di SAC rispetto ad algoritmi alternativi quali PPO o TD3 (di cui è stata comunque predisposta un'implementazione esplorativa in \texttt{get\_RL\_agent\_TD3.m}) è motivata dall'elevata efficienza campionaria degli algoritmi \emph{off-policy} in simulazioni CPU/Simulink non parallelizzate su GPU~\cite{xu2024omnidrones} e dalla robustezza della policy stocastica regolarizzata in entropia rispetto ai minimi locali che penalizzano policy deterministiche o \emph{on-policy} nella navigazione UAV~\cite{haarnoja2019soft,jin2025hybrid,lei2025drl}.
+
+Le reti neurali, definite in \texttt{get\_RL\_agent.m}, adottano un'architettura MLP compatta con layer nascosti da 128 neuroni e attivazioni ReLU, sufficiente a modellare la policy reattiva locale garantendo al contempo tempi di inferenza compatibili con il controllo real-time:
+\begin{itemize}
+    \item \textbf{Reti Critic ($Q_{\phi_1}, Q_{\phi_2}$, due reti gemelle):} ramo stato \texttt{Input(267) $\to$ FC(128) $\to$ ReLU $\to$ FC(128)}; ramo azione \texttt{Input(3) $\to$ FC(128)}; concatenazione e ramo comune \texttt{Concat(256) $\to$ ReLU $\to$ FC(128) $\to$ ReLU $\to$ FC(1)}.
+    \item \textbf{Rete Actor (Policy Gaussiana $\pi_\theta$):} trunk condiviso \texttt{Input(267) $\to$ FC(128) $\to$ ReLU $\to$ FC(128) $\to$ ReLU}, diramato in due teste:
+    \begin{itemize}
+        \item \emph{Testa Media (\texttt{MeanFC}, 3 unità):} pesi inizializzati a rumore gaussiano di piccola entità ($\mathcal{N}(0, 10^{-3})$) e bias inizializzati a zero, in modo che all'avvio del training l'agente non perturbi violentemente la traiettoria globale;
+        \item \emph{Testa Deviazione Standard (\texttt{StdFC}, 3 unità $\to$ \texttt{Softplus}):} bias inizializzati a $-1.0$, riducendo la deviazione standard iniziale da $\operatorname{softplus}(0) \approx 0.69$ a $\operatorname{softplus}(-1.0) \approx 0.31$ per campionare deviazioni esplorative fluide di circa $\pm\SI{2}{\meter}$ anziché oscillazioni violente fino a $\pm\SI{7.5}{\meter}$.
+    \end{itemize}
+\end{itemize}
+
+Gli iperparametri completi adottati per l'addestramento sono riepilogati nella Tabella~\ref{tab:sac_hyper}.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Iperparametri dell'agente Soft Actor-Critic (\texttt{get\_RL\_agent.m} e \texttt{train\_agent.m}).}
+\label{tab:sac_hyper}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcl@{}}
+\toprule
+\textbf{Parametro} & \textbf{Valore} & \textbf{Motivazione / Note} \\
+\midrule
+Tempo di campionamento ($T_s$) & \SI{0.1}{\second} & Frequenza di controllo \SI{10}{\hertz} \\
+Discount factor ($\gamma$) & 0.995 & Orizzonte lungo (episodi di 500--1000+ step) \\
+Target Smooth Factor ($\tau$) & $10^{-3}$ & Ridotto da $5\times 10^{-3}$ per stabilità \\
+Experience Buffer Length & $10^6$ & Capacità replay buffer \\
+Mini-Batch Size & 256 & Campionamento uniforme \\
+Learning Rate Critic / Actor & $5\times 10^{-4}$ / $10^{-4}$ & Adam, L2 Reg $10^{-4}$, grad.\ clip $= 1$ \\
+Entropy Weight iniziale ($\alpha_0$) & 0.2 & Auto-tuning Adam (lr $3\times 10^{-4}$, $\bar{\mathcal{H}} = -3$) \\
+Max Episodi / Max Step & 5000 / 3000 & Valutazione e salvataggio ogni 100 episodi \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Condizioni di Terminazione e Funzione di Reward}
+\label{sec:terminazione_reward}
+
+\subsection{Condizioni di Terminazione}
+Il blocco \texttt{check\_terminal\_state} in \texttt{SAC\_RL\_env.slx} verifica cinque condizioni di terminazione con meccanismo di \emph{latching} al primo evento riscontrato:
+\begin{enumerate}
+    \item \textbf{Traguardo raggiunto (Successo):} $\|\vec{p}_{\text{curr}} - \vec{p}_{\text{goal}}\|_2 < \text{tolleranza\_goal}$ (\SI{2.0}{\meter} in configurazione standard; \SI{10.0}{\meter} esclusivamente in fase di training per la versione \texttt{v5}).
+    \item \textbf{Collisione con ostacolo (Fallimento):} $\min(\texttt{lidar\_scan}) \le r_{\text{drone}} / R_{\max} = 0.5 / 50 = 0.01$.
+    \item \textbf{Schianto a terra (Fallimento):} quota $z_{\text{curr}} < \SI{0}{\meter}$.
+    \item \textbf{Deviazione eccessiva (Fallimento):} $\|\vec{p}_{\text{curr}} - \vec{p}_{\text{des}}\|_2 > \SI{100}{\meter}$.
+    \item \textbf{Timeout al goal (Fallimento):} trascorsi più di \SI{8.0}{\second} dal momento in cui la traiettoria desiderata raggiunge il goal ($\|\vec{p}_{\text{des}} - \vec{p}_{\text{goal}}\|_2 < \SI{0.01}{\meter}$) senza che il drone completi l'arrivo. Questo criterio è stato introdotto appositamente per intercettare i casi di stallo in \emph{hovering} indotti dal conflitto con il suolo.
+\end{enumerate}
+
+\subsection{Funzione di Reward}
+Implementata nel blocco \texttt{Reward\_Calculation}, la funzione di reward separa i segnali terminali (applicati esclusivamente quando \texttt{isdone == true}) dai segnali densi applicati a ogni step di volo:
+
+\begin{equation}
+    R_{\text{term}} =
+    \begin{cases}
+        +300 & \text{se traguardo raggiunto,} \\
+        -300 & \text{se collisione, schianto a terra, deviazione eccessiva o timeout.}
+    \end{cases}
+    \label{eq:r_term}
+\end{equation}
+
+Durante il volo (\texttt{isdone == false}), il reward istantaneo è dato da:
+\begin{equation}
+    R_t = r_{\text{act}} + \min\!\left(r_{\text{obs}},\, r_{\text{ground}}\right) + r_{\text{prog}},
+    \label{eq:r_step}
+\end{equation}
+i cui singoli contributi sono definiti come segue:
+\begin{itemize}
+    \item \textbf{Penalità quadratica sulle azioni} ($w_{\text{act}} = 1$), che scoraggia deviazioni superflue quando la rotta globale è libera:
+    \begin{equation}
+        r_{\text{act}} = -w_{\text{act}} \left(\frac{\|\mathbf{a}_t\|_2}{7.5\sqrt{3}}\right)^2.
+    \end{equation}
+    \item \textbf{Penalità quadratica per vicinanza agli ostacoli} ($w_{\text{obs}} = 5$), calcolata su \texttt{lidar\_scan\_no\_ground} e attiva solo al di sotto della soglia $d_{\text{safe}} = 0.5$ (\SI{25}{\meter}, metà del range LiDAR), così da consentire la percezione anticipata senza penalizzare ostacoli lontani:
+    \begin{equation}
+        r_{\text{obs}} =
+        \begin{cases}
+            -w_{\text{obs}} \left(\dfrac{d_{\text{safe}} - d_{\min}}{d_{\text{safe}}}\right)^2 & \text{se } d_{\min} < d_{\text{safe}}, \\
+            0 & \text{altrimenti.}
+        \end{cases}
+    \end{equation}
+    \item \textbf{Penalità quadratica di vicinanza al suolo} ($w_{\text{ground}} = 2$), disaccoppiata dagli ostacoli con peso inferiore e soglia ridotta a \SI{3}{\meter} ($d_{\text{ground}} = 3/50 = 0.06$) per non ostacolare l'atterraggio:
+    \begin{equation}
+        r_{\text{ground}} = -w_{\text{ground}} \left(\max\!\left(0,\, \frac{d_{\text{ground}} - \texttt{altitude\_norm}}{d_{\text{ground}}}\right)\right)^2.
+    \end{equation}
+    L'operatore $\min(r_{\text{obs}}, r_{\text{ground}})$ seleziona la penalità più severa, evitando una doppia penalizzazione cumulativa quando il drone vola vicino sia a un edificio sia al terreno.
+    \item \textbf{Reward di progresso verso il goal} ($w_{\text{prog}} = 5$), proporzionale all'avvicinamento effettivo compiuto nello step e troncato inferiormente a zero:
+    \begin{equation}
+        r_{\text{prog}} = w_{\text{prog}} \cdot \max\!\left(0,\, d_{\text{goal}, t-1} - d_{\text{goal}, t}\right).
+    \end{equation}
+\end{itemize}

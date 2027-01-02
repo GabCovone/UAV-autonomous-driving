@@ -1,0 +1,96 @@
+\chapter{Fondamenti Teorici}
+\label{chap:teoria}
+
+\section{Path Planning Globale per UAV}
+
+\subsection{Tassonomia degli Algoritmi}
+Il problema del \emph{path planning} consiste nel determinare una traiettoria priva di collisioni che congiunga una configurazione iniziale $q_{\text{start}}$ a una destinazione $q_{\text{goal}}$, ottimizzando criteri quali lunghezza del percorso, tempo di missione o consumo energetico. Secondo la tassonomia proposta da Meng et al.~\cite{meng2025advances}, gli approcci principali si suddividono in tre famiglie:
+\begin{itemize}
+    \item \textbf{Metodi basati su ricerca su grafo} (es.\ Dijkstra, A*, Hybrid A*): sono deterministici e garantiscono l'ottimalità rispetto alla griglia di discretizzazione, ma soffrono della cosiddetta \emph{curse of dimensionality} su mappe 3D estese.
+    \item \textbf{Metodi meta-euristici e bio-ispirati} (es.\ algoritmi genetici, \emph{Ant Colony Optimization}, \emph{Particle Swarm Optimization}): offrono grande flessibilità nella gestione di funzioni obiettivo multi-criterio, ma richiedono tempi di convergenza spesso elevati e non garantiscono completezza probabilistica.
+    \item \textbf{Metodi basati su campionamento (\emph{sampling-based})} (es.\ PRM, RRT, RRT*): esplorano lo spazio continuo delle configurazioni tramite campionamento casuale costruendo alberi o grafi incrementali. Scalano efficientemente in spazi 3D ad alta dimensionalità e gestiscono agevolmente vincoli differenziali o anolonomi.
+\end{itemize}
+
+\subsection{RRT, RRT* e Integrazione con Artificial Potential Field (APF)}
+L'algoritmo \emph{Rapidly-exploring Random Tree} (RRT) inizializza un albero $\mathcal{T}$ dal nodo radice $q_{\text{start}}$. A ogni iterazione campiona un punto $q_{\text{rand}}$ nello spazio libero, individua il nodo più vicino $q_{\text{near}} \in \mathcal{T}$ ed espande un nuovo nodo $q_{\text{new}}$ lungo la direzione verso $q_{\text{rand}}$ con passo $\Delta q$. Se il segmento $(q_{\text{near}}, q_{\text{new}})$ è libero da collisioni, il nodo viene aggiunto all'albero; la ricerca termina quando $q_{\text{new}}$ rientra entro una sfera di tolleranza attorno a $q_{\text{goal}}$. La sua estensione asintoticamente ottima, \textbf{RRT*}, introduce un passo di \emph{rewiring} che ricollega il nuovo nodo al genitore a costo minimo all'interno di un intorno di raggio $r_{\text{rewire}}$.
+
+Nonostante la rapidità esplorativa, il RRT standard presenta tre criticità ben note~\cite{teng2024path}: (i) l'esplorazione non informata porta a espansioni in aree già coperte (Figura~\ref{fig:rrt_overlap}); (ii) la casualità genera percorsi a zig-zag con nodi ridondanti; (iii) la spezzata risultante è continua solo in posizione ($C^0$), risultando dinamicamente non eseguibile da un quadricottero ad alta velocità.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.48\linewidth]{imgs/rrt_overlap.png}
+    \hfill
+    \includegraphics[width=0.48\linewidth]{imgs/rrt_apf_expansion.png}
+    \caption{A sinistra: sovrapposizione delle regioni esplorate nel RRT standard. A destra: espansione direzionata mediante \emph{Artificial Potential Field} (APF), che combina attrazione verso il target e repulsione dagli ostacoli (adattato da~\cite{teng2024path}).}
+    \label{fig:rrt_overlap}
+\end{figure}
+
+Per mitigare tali limiti, la letteratura recente~\cite{teng2024path} combina il campionamento RRT con il metodo dell'\textbf{Artificial Potential Field (APF)} introdotto da Khatib~\cite{khatib1986real}. Nell'APF gli ostacoli generano un potenziale repulsivo ad alta energia, mentre l'obiettivo genera un potenziale attrattivo a bassa energia. La direzione di espansione risultante combina la componente aleatoria con i vettori di campo potenziale:
+\begin{equation}
+    \vec{r} = p_r \vec{r}_r + p_{\text{blank}} \vec{r}_{\text{blank}} + p_{\text{obs}} \vec{r}_{\text{obs}} + p_{\text{goal}} \vec{r}_{\text{goal}},
+    \label{eq:apf_rrt}
+\end{equation}
+accelerando la convergenza verso la meta e mantenendo i rami dell'albero lontani dalle superfici degli edifici. A valle della ricerca sull'albero, un'operazione di \textbf{Line-of-Sight (LoS) pruning} elimina i nodi intermedi ridondanti collegando direttamente coppie di waypoint non consecutivi qualora il segmento risultante rispetti il margine di sicurezza dagli ostacoli (Figura~\ref{fig:rrt_pruning}).
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.48\linewidth]{imgs/rrt_path_opt_1.png}
+    \hfill
+    \includegraphics[width=0.48\linewidth]{imgs/rrt_path_opt_2.png}
+    \caption{Ottimizzazione geometrica del percorso tramite potatura dei nodi ridondanti (\emph{Line-of-Sight pruning}) e controllo del margine di sicurezza dagli ostacoli~\cite{teng2024path}.}
+    \label{fig:rrt_pruning}
+\end{figure}
+
+\subsection{Ottimizzazione della Traiettoria: Minimum Snap}
+Per trasformare la spezzata di waypoint in una traiettoria continua, differenziabile e dinamicamente fattibile per un quadricottero, si adotta l'ottimizzazione \textbf{Minimum Snap}~\cite{teng2024path}. Poiché la dinamica di un quadricottero è differenzialmente piatta rispetto a posizione e angolo di \emph{yaw}, gli ingressi di coppia angolare dipendono fino alla derivata quarta della posizione, definita \emph{snap} ($p^{(4)}(t)$).
+
+Modellando ciascun asse $x,y,z$ come un polinomio a tratti di grado $n = 7$ su $N$ segmenti di durata $\Delta t_i$:
+\begin{equation}
+    p_i(t) = \sum_{k=0}^{7} c_{i,k}\, t^k, \qquad t \in [0, \Delta t_i], \quad i = 1, \dots, N,
+\end{equation}
+il metodo Minimum Snap determina il vettore dei coefficienti $\mathbf{c}$ minimizzando il funzionale quadratico:
+\begin{equation}
+    \min_{\mathbf{c}} \; J = \sum_{i=1}^{N} \int_{0}^{\Delta t_i} \left(p_i^{(4)}(t)\right)^2 \mathrm{d}t = \mathbf{c}^\top \mathbf{Q}\, \mathbf{c},
+    \label{eq:min_snap}
+\end{equation}
+soggetto a vincoli lineari di uguaglianza $\mathbf{A}_{\text{eq}}\mathbf{c} = \mathbf{b}_{\text{eq}}$ che impongono il passaggio esatto per i waypoint e la continuità delle derivate tra segmenti adiacenti. La formulazione~\eqref{eq:min_snap} definisce un problema di programmazione quadratica (QP) convesso, risolvibile in modo efficiente in pochi millisecondi.
+
+\section{Reinforcement Learning Continuo: Soft Actor-Critic (SAC)}
+Il controllo locale reattivo di un UAV in ambienti continui con ostacoli dinamici richiede un algoritmo capace di operare in spazi di azione continui, con elevata efficienza campionaria e stabilità di addestramento. La scelta progettuale è ricaduta su \textbf{Soft Actor-Critic (SAC)}~\cite{haarnoja2018soft,haarnoja2019soft}, un algoritmo \emph{off-policy} actor-critic fondato sul paradigma del \emph{Maximum Entropy Reinforcement Learning}.
+
+A differenza del Q-learning classico, in cui l'obiettivo è massimizzare il solo ritorno scontato atteso, SAC massimizza congiuntamente il reward cumulativo e l'entropia della policy stocastica $\pi_\theta(\cdot \mid s)$:
+\begin{equation}
+    J(\pi) = \sum_{t=0}^{T} \mathbb{E}_{(s_t, a_t) \sim \rho_\pi} \Big[ r(s_t, a_t) + \alpha \mathcal{H}\big(\pi(\cdot \mid s_t)\big) \Big],
+    \label{eq:sac_obj}
+\end{equation}
+dove $\alpha > 0$ è il coefficiente di temperatura che regola il bilanciamento tra esplorazione ed \emph{exploitation}.
+
+Rispetto ad algoritmi \emph{off-policy} deterministici come DDPG o TD3, SAC introduce tre meccanismi fondamentali per la stabilità~\cite{haarnoja2019soft}:
+\begin{enumerate}
+    \item \textbf{Clipped Double-Q (Twin Critics):} vengono apprese due reti critiche indipendenti $Q_{\phi_1}(s,a)$ e $Q_{\phi_2}(s,a)$, ciascuna associata a una rete target $Q_{\phi_{\text{targ},i}}$ aggiornata tramite media mobile esponenziale (\emph{Polyak averaging}): $\phi_{\text{targ},i} \leftarrow (1-\tau)\phi_{\text{targ},i} + \tau \phi_i$. Sia nel target di Bellman sia nell'aggiornamento dell'actor si usa il minimo tra i due Q-value per contrastare il bias di sovrastima.
+    \item \textbf{Target di Bellman con regolarizzazione entropica:} data una transizione $(s, a, r, s', d)$ campionata dal replay buffer $\mathcal{D}$, il target condiviso è definito come:
+    \begin{equation}
+        y(r, s', d) = r + \gamma (1 - d) \left( \min_{i=1,2} Q_{\phi_{\text{targ},i}}(s', \tilde{a}') - \alpha \log \pi_\theta(\tilde{a}' \mid s') \right), \quad \tilde{a}' \sim \pi_\theta(\cdot \mid s'),
+        \label{eq:sac_target}
+    \end{equation}
+    minimizzando il \emph{Mean-Squared Bellman Error} (MSBE):
+    \begin{equation}
+        L(\phi_i, \mathcal{D}) = \mathbb{E}_{(s,a,r,s',d) \sim \mathcal{D}} \Big[ \big( Q_{\phi_i}(s,a) - y(r, s', d) \big)^2 \Big].
+        \label{eq:sac_msbe}
+    \end{equation}
+    \item \textbf{Ottimizzazione automatica della temperatura $\alpha$:} nella versione applicativa di Haarnoja et al.~\cite{haarnoja2019soft}, $\alpha$ viene aggiornata automaticamente tramite discesa del gradiente affinché l'entropia attesa della policy rispetti un valore target $\bar{\mathcal{H}} = -\dim(\mathcal{A})$.
+\end{enumerate}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.82\linewidth]{imgs/sac_pseudocode.png}
+    \caption{Schema algoritmico di \emph{Soft Actor-Critic} (SAC) con doppia rete critic, replay buffer e regolarizzazione entropica~\cite{haarnoja2018soft,haarnoja2019soft}.}
+    \label{fig:sac_pseudocode}
+\end{figure}
+
+L'efficacia di SAC per il controllo e la navigazione di droni trova riscontro diretto nella letteratura recente: Xu et al.~\cite{xu2024omnidrones} (\emph{OmniDrones}) evidenziano come, rispetto ad algoritmi \emph{on-policy} quali PPO (vantaggiosi in termini di \emph{wall-clock time} solo disponendo di migliaia di ambienti parallelizzati su GPU), gli algoritmi \emph{off-policy} come SAC garantiscano una superiore efficienza campionaria, requisito determinante in simulazioni fisiche CPU/Simulink ad alta fedeltà; Jin et al.~\cite{jin2025hybrid} mostrano che SAC supera sia PPO sia TD3 nella ricerca e nell'evitamento ostacoli UAV (evidenziando la vulnerabilità della policy deterministica di TD3 alle trappole di ottimo locale); analogamente, Lei et al.~\cite{lei2025drl} confermano una convergenza più rapida e tassi di successo superiori di SAC (e della variante prioritizzata SAC-P) rispetto a PPO e DDPG.
+
+\section{Segmentazione del Terreno in LiDAR 3D}
+Un aspetto cruciale nella percezione tramite LiDAR 3D per piattaforme mobili — inclusi UGV, veicoli autonomi e UAV — riguarda il trattamento dei punti appartenenti al piano del terreno. Come evidenziato da Lim et al.~\cite{lim2021patchwork} (\emph{Patchwork}) e da Lee et al.~\cite{lee2022patchworkpp} (\emph{Patchwork++}), in ambienti esterni una quota preponderante dei punti di una scansione LiDAR 3D ricade sul suolo. Poiché i punti di terreno (\emph{ground}) e gli ostacoli (\emph{non-ground}) svolgono ruoli operativi distinti, la \textbf{segmentazione e rimozione del terreno} costituisce nella pratica robotica uno stadio di pre-processing preliminare al clustering degli ostacoli e al planning locale.
+
+Alimentare direttamente una policy di evitamento ostacoli con scansioni LiDAR non filtrate dal terreno induce un conflitto intrinseco durante il volo a bassa quota e l'atterraggio: il suolo viene interpretato come una barriera estesa da respingere proprio mentre la missione impone di avvicinarsi a esso. Tale considerazione teorica costituirà la chiave interpretativa centrale delle scelte sperimentali discusse nei Capitoli~\ref{chap:training} e~\ref{chap:benchmark}.
