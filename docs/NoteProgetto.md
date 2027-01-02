@@ -172,6 +172,10 @@ flowchart LR
     end
 ```
 
+Esempio visivo della pipeline di generazione scenario (mappa urbana 3D da 1 km³ con 40 edifici, percorso `APF-RRT*` e traiettoria ottimizzata `Minimum Snap`):
+
+![Esempio di generazione scenario: mappa urbana 3D, APF-RRT* e Minimum Snap](imgs/plots_example_scenario.jpg)
+
 ---
 
 ## Ambiente di Simulazione e Modello UAV

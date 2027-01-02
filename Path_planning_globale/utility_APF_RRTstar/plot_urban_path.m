@@ -1,5 +1,5 @@
 function plot_urban_path(waypoints_raw, waypoints_pruned, q_start, q_goal, v, n_collision)
-    figure(1); hold on;
+    figure(); hold on;
     title('APF-RRT* + Pruning in Mappa Urbana 3D');
     xlabel('X (m)'); ylabel('Y (m)'); zlabel('Z (m)');
     
